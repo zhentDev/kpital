@@ -6,6 +6,7 @@ import GlassModalWrapper from "../Common/GlassModalWrapper";
 import InfoTooltip from "../Common/InfoTooltip";
 import { useTheme } from "../../context/ThemeContext";
 import { getCurrentPeriod } from "../../utils/periodUtils";
+import { useCashFlowStore } from "../../store/cashFlowStore";
 import "./CashFlow.css";
 
 function formatMoney(val, currency = "COP") {
@@ -17,6 +18,7 @@ function formatMoney(val, currency = "COP") {
 }
 
 const INCOME_CATEGORIES = [
+  { id: "debt_collection", label: "💸 Deudas Pagadas (Cobro de Préstamo / Vaca)", defaultDesc: "Cobro de préstamo" },
   { id: "salary", label: "💼 Salario / Nómina", defaultDesc: "Consignación Nómina" },
   { id: "transfer", label: "📥 Transferencia Recibida (Rappi, Nu, Nequi...)", defaultDesc: "Transferencia recibida" },
   { id: "freelance", label: "💻 Honorarios / Freelance / Servicios", defaultDesc: "Pago de servicios" },
@@ -48,6 +50,18 @@ export default function ExpenseTransactionModal({
   const [incomeCategory, setIncomeCategory] = useState("transfer");
   const [incomeTargetAccountId, setIncomeTargetAccountId] = useState(
     fixedIncomeAccounts[0]?.id || "payroll"
+  );
+  const [selectedIncomeDebtId, setSelectedIncomeDebtId] = useState("");
+  const storeDebts = useCashFlowStore((s) => s.debts) || [];
+  const activeReceivableDebts = React.useMemo(
+    () =>
+      storeDebts.filter(
+        (d) =>
+          d &&
+          (d.debtType === "receivable" || !d.debtType) &&
+          (d.status !== "paid" || Number(d.remainingAmount) > 0 || d.id === editTransaction?.debtId)
+      ),
+    [storeDebts, editTransaction?.debtId]
   );
 
   // Common Fields
@@ -167,9 +181,18 @@ export default function ExpenseTransactionModal({
             editTransaction.destinationAccountId ||
             "payroll";
           setIncomeTargetAccountId(matchedTarget);
+          setSelectedIncomeDebtId(editTransaction.debtId || "");
 
           const bName = (editTransaction.budgetItemName || "").toLowerCase();
-          if (bName.includes("salario") || bName.includes("nómina")) setIncomeCategory("salary");
+          if (
+            editTransaction.budgetItemId === "debt_collection" ||
+            editTransaction.isDebtCollection ||
+            editTransaction.debtId ||
+            bName.includes("deudas pagadas") ||
+            bName.includes("cobro")
+          ) {
+            setIncomeCategory("debt_collection");
+          } else if (bName.includes("salario") || bName.includes("nómina")) setIncomeCategory("salary");
           else if (bName.includes("freelance") || bName.includes("honorario")) setIncomeCategory("freelance");
           else if (bName.includes("rendimiento")) setIncomeCategory("yield");
           else if (bName.includes("devoluc") || bName.includes("reembols")) setIncomeCategory("refund");
@@ -198,6 +221,7 @@ export default function ExpenseTransactionModal({
       } else {
         setMovementNature("expense");
         setIncomeCategory("transfer");
+        setSelectedIncomeDebtId("");
         setIncomeTargetAccountId(
           fixedIncomeAccounts.find((a) => a.id === "acc_rappi_principal")?.id ||
           fixedIncomeAccounts[0]?.id ||
@@ -366,15 +390,27 @@ export default function ExpenseTransactionModal({
           };
 
       const selectedCatObj = INCOME_CATEGORIES.find((c) => c.id === incomeCategory);
+      const isDebtCol = incomeCategory === "debt_collection" || Boolean(selectedIncomeDebtId);
+      const matchedDebt = selectedIncomeDebtId
+        ? storeDebts.find((d) => d.id === selectedIncomeDebtId)
+        : null;
 
       const incomePayload = {
         ...(editTransaction || {}),
         id: editTransaction ? editTransaction.id : `cf_tx_in_${Date.now()}`,
         period: editTransaction?.period || currentPeriod,
-        budgetItemId: null,
-        budgetItemName: `Ingreso: ${selectedCatObj?.label?.split(" ")[1] || "Transferencia"}`,
+        budgetItemId: isDebtCol ? "debt_collection" : (incomeCategory === "salary" ? "in_salary" : null),
+        budgetItemName: isDebtCol
+          ? matchedDebt
+            ? `💸 Deudas Pagadas • ${matchedDebt.debtor || matchedDebt.concept}`
+            : "💸 Deudas Pagadas (Cobro de Préstamo)"
+          : `Ingreso: ${selectedCatObj?.label?.split(" ")[1] || "Transferencia"}`,
         budgetItemType: "income",
         itemType: "income",
+        isDebtCollection: isDebtCol,
+        isDebtPayment: isDebtCol,
+        debtId: isDebtCol ? (selectedIncomeDebtId || null) : null,
+        debtName: matchedDebt?.concept || null,
         subItemId: null,
         subItemName: null,
         description: description.trim(),
@@ -695,6 +731,51 @@ export default function ExpenseTransactionModal({
                   ))}
                 </select>
               </div>
+
+              {/* Selector de Deuda / Préstamo Activo (cuando es Deudas Pagadas o el usuario desea vincularlo) */}
+              {(incomeCategory === "debt_collection" || selectedIncomeDebtId) && (
+                <div
+                  style={{
+                    background: isLight ? "rgba(245, 158, 11, 0.08)" : "rgba(245, 158, 11, 0.12)",
+                    padding: "12px 14px",
+                    borderRadius: "12px",
+                    border: isLight ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(245, 158, 11, 0.4)",
+                  }}
+                >
+                  <label style={{ display: "block", fontSize: "0.76rem", color: isLight ? "#b45309" : "#fcd34d", marginBottom: 6, fontWeight: 700 }}>
+                    🤝 ¿A cuál préstamo o deuda abona este dinero? (Descuenta el saldo sin duplicar el movimiento)
+                  </label>
+                  <select
+                    value={selectedIncomeDebtId}
+                    onChange={(e) => {
+                      const dId = e.target.value;
+                      setSelectedIncomeDebtId(dId);
+                      const dObj = storeDebts.find((d) => d.id === dId);
+                      if (dObj) {
+                        setDescription(`Cobro Préstamo: ${dObj.debtor || dObj.creditor} (${dObj.concept})`);
+                      }
+                    }}
+                    style={{
+                      width: "100%",
+                      boxSizing: "border-box",
+                      background: isLight ? "#ffffff" : "rgba(0, 0, 0, 0.5)",
+                      border: isLight ? "1px solid rgba(0,0,0,0.15)" : "1px solid rgba(255,255,255,0.15)",
+                      borderRadius: "8px",
+                      padding: "8px 12px",
+                      color: isLight ? "#0f172a" : "#f8fafc",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <option value="">-- Sin vincular a deuda específica (Solo Deudas Pagadas) --</option>
+                    {activeReceivableDebts.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        🤝 {d.debtor || d.creditor} — {d.concept} (Resta: ${Math.round(Number(d.remainingAmount || 0)).toLocaleString("es-CO")})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Destination Account */}
               <div

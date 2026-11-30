@@ -34,7 +34,23 @@ export default function AssignMovementModal({
     movement?.budgetItemType === "split_distribution"
   );
 
-  const [activeTab, setActiveTab] = useState(isCardMovementInitial ? "multi_envelope" : "budget_envelope"); // "budget_envelope" | "multi_envelope" | "debt" | "credit_card"
+  const isDebtMovementInitial = Boolean(
+    movement?._initialAssignTab === "debt" ||
+    movement?.isDebtCollection ||
+    movement?.isDebtPayment ||
+    movement?.debtId ||
+    movement?.budgetItemId === "debt_collection" ||
+    (movement?.budgetItemName || "").toLowerCase().includes("deudas pagadas") ||
+    (movement?.budgetItemName || "").toLowerCase().includes("cobro")
+  );
+
+  const [activeTab, setActiveTab] = useState(
+    isDebtMovementInitial
+      ? "debt"
+      : isCardMovementInitial
+      ? "multi_envelope"
+      : "budget_envelope"
+  ); // "budget_envelope" | "multi_envelope" | "debt" | "credit_card"
   const [selectedPillarFilter, setSelectedPillarFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -84,7 +100,12 @@ export default function AssignMovementModal({
     );
     return found || null;
   });
-  const [selectedDebtId, setSelectedDebtId] = useState(debts[0]?.id || "");
+  const [selectedDebtId, setSelectedDebtId] = useState(() => {
+    if (movement?.debtId) return movement.debtId;
+    const firstActiveRec = (debts || []).find((d) => d.debtType === "receivable" && (d.status !== "paid" || Number(d.remainingAmount) > 0));
+    const firstActive = (debts || []).find((d) => d.status !== "paid" || Number(d.remainingAmount) > 0);
+    return firstActiveRec?.id || firstActive?.id || debts[0]?.id || "";
+  });
   const [selectedParticipantId, setSelectedParticipantId] = useState("");
   const isIncoming = movement?.type === "credit" || movement?.budgetItemType === "income";
   const [debtMode, setDebtMode] = useState(debts.length === 0 ? "new" : "existing"); // "existing" | "new" | "multi"

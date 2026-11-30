@@ -648,7 +648,11 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 	rawLower := strings.ToLower(rawText + " " + description)
 	isSalaryTx := strings.EqualFold(txType, "credit") && (budgetItemId == "income_salary" || budgetItemId == "in_salary" || strings.Contains(rawLower, "citibank") || strings.Contains(strings.ToLower(budgetItemName), "salario") || strings.Contains(strings.ToLower(budgetItemName), "nómina"))
 	isLoanTx := budgetItemId == "loan_receivable" || budgetItemType == "receivable" || budgetItemType == "loan"
-	isDebtCollectionTx := strings.EqualFold(txType, "credit") && !isSalaryTx && (budgetItemId == "" || budgetItemId == "debt_collection")
+	targetDebtId := ""
+	if strings.HasPrefix(budgetItemId, "debt_pay:") {
+		targetDebtId = strings.TrimSpace(strings.TrimPrefix(budgetItemId, "debt_pay:"))
+	}
+	isDebtCollectionTx := strings.EqualFold(txType, "credit") && !isSalaryTx && (budgetItemId == "" || budgetItemId == "debt_collection" || targetDebtId != "")
 	effectiveBudgetId := budgetItemId
 	effectiveBudgetName := budgetItemName
 	effectiveBudgetType := budgetItemType
@@ -669,7 +673,11 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		}
 	} else if isDebtCollectionTx {
 		effectiveBudgetId = "debt_collection"
-		effectiveBudgetName = "💸 Deudas Pagadas (Cobro de Préstamo)"
+		if targetDebtId != "" && strings.TrimSpace(budgetItemName) != "" {
+			effectiveBudgetName = budgetItemName
+		} else {
+			effectiveBudgetName = "💸 Deudas Pagadas (Cobro de Préstamo)"
+		}
 		effectiveBudgetType = "income"
 	}
 
@@ -691,6 +699,9 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		extraMap["budgetItemId"] = effectiveBudgetId
 		extraMap["budgetItemName"] = effectiveBudgetName
 		extraMap["budgetItemType"] = effectiveBudgetType
+		if targetDebtId != "" {
+			extraMap["debtId"] = targetDebtId
+		}
 	}
 
 	payload := map[string]interface{}{
@@ -710,9 +721,16 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		"payment_source_json": paymentSource,
 		"extra_json":          extraMap,
 	}
+	if targetDebtId != "" {
+		payload["debt_id"] = targetDebtId
+	}
 
 	if _, err := supabaseDo("POST", "/cf_movements", payload, "return=minimal"); err != nil {
 		return err
+	}
+
+	if targetDebtId != "" && amount > 0 {
+		_ = applyMobileDebtPaymentInSupabase(targetDebtId, txId, amount, dateStr, targetName, description)
 	}
 
 	if isCard && strings.EqualFold(txType, "debit") {
@@ -751,6 +769,119 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 
 	if matchedAcc != nil {
 		return syncFixedIncomeDirect(matchedAcc, txId, bank, description, txType, amount, rawText, budgetItemName, dateStr, timeStr)
+	}
+	return nil
+}
+
+func applyMobileDebtPaymentInSupabase(debtId, movementId string, amount float64, dateStr, paymentMethod, description string) error {
+	debtBytes, err := supabaseDo("GET", fmt.Sprintf("/cf_debts?id=eq.%s&user_id=eq.%s", url.QueryEscape(debtId), DefaultOwnerId), nil, "")
+	if err != nil {
+		return err
+	}
+	var debtRows []struct {
+		ID               string                   `json:"id"`
+		OriginMovementID string                   `json:"origin_movement_id"`
+		Debtor           string                   `json:"debtor"`
+		Creditor         string                   `json:"creditor"`
+		Concept          string                   `json:"concept"`
+		TotalAmount      float64                  `json:"total_amount"`
+		RemainingAmount  float64                  `json:"remaining_amount"`
+		Status           string                   `json:"status"`
+		PaymentsLogJSON  []map[string]interface{} `json:"payments_log_json"`
+		ExtraJSON        map[string]interface{}   `json:"extra_json"`
+	}
+	if err := json.Unmarshal(debtBytes, &debtRows); err != nil || len(debtRows) == 0 {
+		return err
+	}
+	debt := debtRows[0]
+	curRem := debt.RemainingAmount
+	if curRem <= 0 && debt.TotalAmount > 0 && debt.Status != "paid" {
+		curRem = debt.TotalAmount
+	}
+	newRem := math.Max(0, curRem-amount)
+	newStatus := "active"
+	if newRem <= 0 {
+		newStatus = "paid"
+	}
+
+	nowIso := time.Now().UTC().Format(time.RFC3339)
+	newLog := map[string]interface{}{
+		"id":            "pay_debt_" + movementId,
+		"movementId":    movementId,
+		"date":          dateStr,
+		"amount":        amount,
+		"paymentMethod": paymentMethod,
+		"note":          fmt.Sprintf("Abono registrado desde Kpital Mobile (%s)", description),
+		"createdAt":     nowIso,
+	}
+	nextLogs := append([]map[string]interface{}{newLog}, debt.PaymentsLogJSON...)
+	extraDebt := make(map[string]interface{})
+	for k, v := range debt.ExtraJSON {
+		extraDebt[k] = v
+	}
+	extraDebt["remainingAmount"] = newRem
+	extraDebt["status"] = newStatus
+	extraDebt["paymentsLog"] = nextLogs
+
+	patchDebt := map[string]interface{}{
+		"remaining_amount":  newRem,
+		"status":            newStatus,
+		"payments_log_json": nextLogs,
+		"extra_json":        extraDebt,
+		"updated_at":        nowIso,
+	}
+	_, _ = supabaseDo("PATCH", fmt.Sprintf("/cf_debts?id=eq.%s&user_id=eq.%s", url.QueryEscape(debtId), DefaultOwnerId), patchDebt, "return=minimal")
+
+	linkedExpId := debt.OriginMovementID
+	if linkedExpId == "" && extraDebt["linkedExpenseId"] != nil {
+		if s, ok := extraDebt["linkedExpenseId"].(string); ok {
+			linkedExpId = s
+		}
+	}
+	if linkedExpId == "" && strings.HasPrefix(debtId, "debt_tx_") {
+		linkedExpId = strings.TrimPrefix(debtId, "debt_tx_")
+	}
+	if linkedExpId != "" {
+		movBytes, errMov := supabaseDo("GET", fmt.Sprintf("/cf_movements?id=eq.%s&user_id=eq.%s", url.QueryEscape(linkedExpId), DefaultOwnerId), nil, "")
+		if errMov == nil {
+			var movRows []struct {
+				ID        string                 `json:"id"`
+				Amount    float64                `json:"amount"`
+				ExtraJSON map[string]interface{} `json:"extra_json"`
+			}
+			if json.Unmarshal(movBytes, &movRows) == nil && len(movRows) > 0 {
+				orig := movRows[0]
+				extraOrig := make(map[string]interface{})
+				for k, v := range orig.ExtraJSON {
+					extraOrig[k] = v
+				}
+				var curStls []interface{}
+				if existingStls, ok := extraOrig["settlements"].([]interface{}); ok {
+					curStls = existingStls
+				}
+				newStl := map[string]interface{}{
+					"id":         "stl_" + movementId,
+					"movementId": movementId,
+					"date":       dateStr,
+					"amount":     amount,
+					"targetName": paymentMethod,
+					"note":       fmt.Sprintf("Abono de %s (Kpital Mobile)", debt.Debtor),
+					"settledAt":  nowIso,
+				}
+				nextStls := append([]interface{}{newStl}, curStls...)
+				extraOrig["settlements"] = nextStls
+				extraOrig["remainingLoan"] = newRem
+				if newRem <= 0 {
+					extraOrig["loanStatus"] = "settled"
+				} else {
+					extraOrig["loanStatus"] = "partially_settled"
+				}
+				_, _ = supabaseDo("PATCH", fmt.Sprintf("/cf_movements?id=eq.%s&user_id=eq.%s", url.QueryEscape(linkedExpId), DefaultOwnerId), map[string]interface{}{
+					"extra_json": extraOrig,
+					"updated_at": nowIso,
+				}, "return=minimal")
+			}
+		}
 	}
 	return nil
 }
@@ -892,11 +1023,58 @@ func FetchMobileBudgetItems() string {
 		}
 	}
 
+	// Also fetch active receivable debts from cf_debts so Kpital Mobile can assign incoming debt repayments in 1 tap
+	activeDebts := []map[string]interface{}{}
+	if debtBytes, errDebts := supabaseDo("GET", fmt.Sprintf("/cf_debts?user_id=eq.%s&select=id,debtor,creditor,concept,total_amount,remaining_amount,status,debt_type", DefaultOwnerId), nil, ""); errDebts == nil {
+		var dRows []struct {
+			ID              string  `json:"id"`
+			Debtor          string  `json:"debtor"`
+			Creditor        string  `json:"creditor"`
+			Concept         string  `json:"concept"`
+			TotalAmount     float64 `json:"total_amount"`
+			RemainingAmount float64 `json:"remaining_amount"`
+			Status          string  `json:"status"`
+			DebtType        string  `json:"debt_type"`
+		}
+		if json.Unmarshal(debtBytes, &dRows) == nil {
+			for _, d := range dRows {
+				if d.Status == "paid" || d.RemainingAmount <= 0 {
+					continue
+				}
+				person := strings.TrimSpace(d.Debtor)
+				if person == "" {
+					person = strings.TrimSpace(d.Creditor)
+				}
+				if person == "" {
+					person = "Deudor"
+				}
+				cleanConcept := strings.TrimSpace(d.Concept)
+				cleanConcept = strings.TrimPrefix(cleanConcept, "Préstamo: ")
+				if len(cleanConcept) > 34 {
+					cleanConcept = cleanConcept[:34] + "..."
+				}
+				label := fmt.Sprintf("%s • Resta %s", person, formatCopDots(d.RemainingAmount))
+				if cleanConcept != "" && !strings.EqualFold(cleanConcept, person) {
+					label = fmt.Sprintf("%s • Resta %s (%s)", person, formatCopDots(d.RemainingAmount), cleanConcept)
+				}
+				activeDebts = append(activeDebts, map[string]interface{}{
+					"id":              "debt_pay:" + d.ID,
+					"debtId":          d.ID,
+					"debtor":          person,
+					"name":            label,
+					"icon":            "🤝",
+					"remainingAmount": d.RemainingAmount,
+				})
+			}
+		}
+	}
+
 	out := map[string]interface{}{
 		"success": true,
 		"wealth":  wealth,
 		"needs":   needs,
 		"wants":   wants,
+		"debts":   activeDebts,
 	}
 	bytesOut, _ := json.Marshal(out)
 	return string(bytesOut)

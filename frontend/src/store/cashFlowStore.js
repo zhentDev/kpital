@@ -150,11 +150,61 @@ export function syncExpenseLoansToDebts(expensesLog = [], currentDebts = []) {
     const isSplit = Boolean(tx.isSplit || (Array.isArray(tx.participants) && tx.participants.length > 0));
     const baseAmount = Number(tx.loanAmount) > 0 ? Number(tx.loanAmount) : Number(tx.amount) || 0;
 
-    // Calculate total settled
-    let settledTotal = 0;
-    if (Array.isArray(tx.settlements)) {
-      settledTotal += tx.settlements.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+    const existingDebt = debtsMap.get(debtId) || Array.from(debtsMap.values()).find((d) => d.linkedExpenseId === tx.id);
+
+    // Merge tx.settlements with any incoming movements in expensesLog explicitly linked via debtId,
+    // plus any payments recorded directly in existingDebt.paymentsLog
+    const rawSettlements = Array.isArray(tx.settlements) ? [...tx.settlements] : [];
+    const seenMovIds = new Set(
+      rawSettlements.flatMap((s) => [s?.id, s?.movementId, s?.id?.replace(/^stl_|^pay_debt_/, "")].filter(Boolean))
+    );
+
+    for (const m of expensesLog) {
+      if (!m || m.id === tx.id) continue;
+      if (m.debtId === debtId || m.debtId === tx.id || (existingDebt?.id && m.debtId === existingDebt.id)) {
+        const cleanMId = String(m.id);
+        if (!seenMovIds.has(cleanMId) && !seenMovIds.has(`stl_${cleanMId}`) && !seenMovIds.has(`pay_debt_${cleanMId}`)) {
+          seenMovIds.add(cleanMId);
+          rawSettlements.unshift({
+            id: `stl_${cleanMId}`,
+            movementId: cleanMId,
+            amount: Number(m.amount) || 0,
+            date: m.date || tx.date,
+            targetName: m.paymentSource?.targetName || "Transferencia",
+            participantId: m.participantId || null,
+            participantName: m.participantName || null,
+            note: m.description || `Abono de ${debtor}`,
+            settledAt: m.createdAt || new Date().toISOString(),
+          });
+        }
+      }
     }
+
+    if (Array.isArray(existingDebt?.paymentsLog)) {
+      for (const pl of existingDebt.paymentsLog) {
+        if (!pl) continue;
+        const cleanPlId = String(pl.movementId || pl.id || "").replace(/^stl_|^pay_debt_/, "");
+        const alreadyByDateAmt = rawSettlements.some(
+          (s) => s.date === pl.date && Math.abs((Number(s.amount) || 0) - (Number(pl.amount) || 0)) < 1
+        );
+        if (!seenMovIds.has(pl.id) && (!cleanPlId || !seenMovIds.has(cleanPlId)) && !alreadyByDateAmt) {
+          seenMovIds.add(pl.id);
+          if (cleanPlId) seenMovIds.add(cleanPlId);
+          rawSettlements.push({
+            id: pl.id,
+            movementId: pl.movementId || null,
+            amount: Number(pl.amount) || 0,
+            date: pl.date || tx.date,
+            targetName: pl.paymentMethod || "Transferencia",
+            note: pl.note || `Abono de ${debtor}`,
+            settledAt: pl.createdAt || new Date().toISOString(),
+          });
+        }
+      }
+    }
+
+    // Calculate total settled
+    let settledTotal = rawSettlements.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
     if (Array.isArray(tx.participants)) {
       const partSettled = tx.participants
         .filter((p) => p.paid)
@@ -165,11 +215,10 @@ export function syncExpenseLoansToDebts(expensesLog = [], currentDebts = []) {
     const remaining = Math.max(0, baseAmount - settledTotal);
     const isSettled = tx.loanStatus === "settled" || remaining <= 0;
 
-    const existingDebt = debtsMap.get(debtId) || Array.from(debtsMap.values()).find((d) => d.linkedExpenseId === tx.id);
-
-    const paymentsLog = Array.isArray(tx.settlements) && tx.settlements.length > 0
-      ? tx.settlements.map((st) => ({
+    const paymentsLog = rawSettlements.length > 0
+      ? rawSettlements.map((st) => ({
           id: st.id || `stl_${Date.now()}`,
+          movementId: st.movementId || null,
           amount: Number(st.amount) || 0,
           date: st.date || tx.date,
           paymentMethod: st.targetName || "Transferencia",
@@ -1527,6 +1576,17 @@ export const useCashFlowStore = create(
             creditPurchases: updatedPurchases,
           };
         });
+        if (tx.type === "credit" && tx.debtId) {
+          get().reclassifyMovement({
+            movementId: tx.id,
+            destinationType: "debt",
+            targetId: tx.debtId,
+            selectedParticipantId: tx.participantId || null,
+            participantName: tx.participantName || null,
+            paymentSource: tx.paymentSource,
+          });
+          return;
+        }
         get().syncStateWithBackend();
         if (tx.type === "credit") {
           toast.success(`Ingreso "${tx.description}" registrado en ${tx.paymentSource?.targetName || "Cuenta"}`, { icon: "📥" });
@@ -1536,6 +1596,7 @@ export const useCashFlowStore = create(
       },
 
       updateExpenseTransaction: (updatedTx) => {
+        const prevTx = (get().expensesLog || []).find((tx) => tx.id === updatedTx.id);
         set((state) => {
           const oldTx = (state.expensesLog || []).find((tx) => tx.id === updatedTx.id);
           let updatedCards = state.creditCards;
@@ -1619,6 +1680,17 @@ export const useCashFlowStore = create(
             debts: syncExpenseLoansToDebts(sortedLog, state.debts || []),
           };
         });
+        if (updatedTx.type === "credit" && updatedTx.debtId && updatedTx.debtId !== prevTx?.debtId) {
+          get().reclassifyMovement({
+            movementId: updatedTx.id,
+            destinationType: "debt",
+            targetId: updatedTx.debtId,
+            selectedParticipantId: updatedTx.participantId || null,
+            participantName: updatedTx.participantName || null,
+            paymentSource: updatedTx.paymentSource,
+          });
+          return;
+        }
         get().syncStateWithBackend();
         toast.success(`Movimiento "${updatedTx.description}" actualizado`, { icon: "✏️" });
       },
@@ -2295,15 +2367,54 @@ export const useCashFlowStore = create(
 
           if (!debt) return;
 
+          // If this movement was previously assigned to a debt, revert its previous payment log & settlement first to avoid double counting
+          const payRecId = `pay_debt_${movementId}`;
+          const stlRecId = `stl_${movementId}`;
+          let workingExpenses = [...(state.expensesLog || [])].map((e) => {
+            if (!Array.isArray(e.settlements) || e.settlements.length === 0) return e;
+            const hadPrev = e.settlements.some((s) => s.id === stlRecId || s.movementId === movementId);
+            if (!hadPrev) return e;
+            const nextStl = e.settlements.filter((s) => s.id !== stlRecId && s.movementId !== movementId);
+            const totStl = nextStl.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+            const baseL = Number(e.loanAmount) > 0 ? Number(e.loanAmount) : Number(e.amount) || 0;
+            const remL = Math.max(0, baseL - totStl);
+            return {
+              ...e,
+              settlements: nextStl,
+              totalSettled: totStl,
+              remainingLoan: remL,
+              loanStatus: remL <= 0 ? "settled" : totStl > 0 ? "partially_settled" : "pending",
+            };
+          });
+
+          currentDebts = currentDebts.map((d) => {
+            const pLog = Array.isArray(d.paymentsLog) ? d.paymentsLog : [];
+            const prevEntry = pLog.find((p) => p.id === payRecId || p.movementId === movementId);
+            if (!prevEntry) return d;
+            const filteredLog = pLog.filter((p) => p.id !== payRecId && p.movementId !== movementId);
+            const restoredRem = Math.min(
+              Number(d.totalAmount || 0),
+              Number(d.remainingAmount || 0) + Number(prevEntry.amount || 0)
+            );
+            return {
+              ...d,
+              remainingAmount: restoredRem,
+              status: restoredRem <= 0 ? "paid" : "active",
+              paymentsLog: filteredLog,
+            };
+          });
+
+          debt = currentDebts.find((d) => d.id === debt.id) || debt;
           const currentRemaining = Number(debt.remainingAmount !== undefined ? debt.remainingAmount : debt.totalAmount || 0);
           const newRemaining = alreadyRegisteredInDebt ? currentRemaining : Math.max(0, currentRemaining - amount);
           const isSettled = newRemaining <= 0;
 
           const paymentRecord = {
-            id: `pay_debt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id: payRecId,
+            movementId,
             amount: amount,
             date: expense.date || new Date().toISOString().slice(0, 10),
-            paymentMethod: expense.paymentSource?.type === "payroll" ? "Nómina Nu Débito" : "Transferencia Débito",
+            paymentMethod: expense.paymentSource?.targetName || (expense.paymentSource?.type === "payroll" ? "Nómina Nu Débito" : "Transferencia Débito"),
             paymentSourceId: expense.paymentSource?.targetId || null,
             note: alreadyRegisteredInDebt
               ? `Conciliado con cobro previo (sin alterar saldo): ${expense.description || "Extracto bancario"}`
@@ -2335,7 +2446,7 @@ export const useCashFlowStore = create(
           }
 
           // Update expense description and tag it as debt payment / collection
-          let updatedExpenses = (state.expensesLog || []).map((e) => {
+          let updatedExpenses = workingExpenses.map((e) => {
             if (e.id !== movementId) return e;
             const conceptLabel = participantName
               ? `Cobro Préstamo: ${participantName} (${debt.concept})`
@@ -2343,17 +2454,19 @@ export const useCashFlowStore = create(
             return {
               ...e,
               description: conceptLabel,
-              budgetItemId: null,
+              budgetItemId: isReceivable ? "debt_collection" : null,
               budgetItemName: isReceivable
-                ? `Cobro Préstamo (${participantName || debt.debtor || debt.creditor || debt.concept})`
+                ? `💸 Deudas Pagadas • ${participantName || debt.debtor || debt.creditor || debt.concept}`
                 : `Abono Deuda (${debt.creditor || debt.concept})`,
               budgetItemType: isReceivable ? "income" : "needs",
               type: isReceivable ? "credit" : (e.type || "debit"),
               isDebtPayment: true,
               isDebtCollection: isReceivable,
               debtId: debt.id,
+              debtName: debt.concept,
               participantId: selectedParticipantId || null,
               participantName: participantName || null,
+              paymentSource: paymentSource || e.paymentSource,
             };
           });
 
@@ -2379,14 +2492,15 @@ export const useCashFlowStore = create(
 
                 const currentSettlements = Array.isArray(e.settlements) ? e.settlements : [];
                 const newSettlement = {
-                  id: `stl_${Date.now()}`,
+                  id: stlRecId,
+                  movementId,
                   amount: amount,
                   date: expense.date || new Date().toISOString().slice(0, 10),
                   targetName: expense.paymentSource?.targetName || "Nómina Nu Débito",
                   participantId: selectedParticipantId || null,
                   participantName: participantName || null,
                   note: participantName
-                    ? `Pago de ${participantName} asignado desde extracto`
+                    ? `Pago de ${participantName} asignado desde movimiento`
                     : `Cobro asignado desde: ${expense.description || "Ingreso bancario"}`,
                   settledAt: new Date().toISOString(),
                 };

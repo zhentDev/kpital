@@ -1925,23 +1925,41 @@ export default function ExpensesLogSection({
                       >
                         {isDebtCollectionItem ? "💸 Deudas Pagadas (Cobro)" : "📥 Entrada"}
                       </span>
-                      {(isDebtCollectionItem || isAlreadyAssigned) && (
-                        <span
-                          style={{
-                            background: isLight ? "rgba(16, 185, 129, 0.1)" : "rgba(16, 185, 129, 0.18)",
-                            border: isLight ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(16, 185, 129, 0.4)",
-                            padding: "2px 8px",
-                            borderRadius: "6px",
-                            fontSize: "0.70rem",
-                            color: isLight ? "#047857" : "#34d399",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {isDebtCollectionItem
-                            ? "✓ Abonado a Deudas Pagadas"
-                            : `✓ ${resolvedRubroDisplayName || item.budgetItemName || "Ingreso Registrado"}`}
-                        </span>
-                      )}
+                      {(isDebtCollectionItem || isAlreadyAssigned) && (() => {
+                        const linkedDebtObj = item.debtId
+                          ? (debts || []).find((d) => d.id === item.debtId)
+                          : null;
+                        const hasSpecificDebtAssigned = Boolean(
+                          item.debtId ||
+                            linkedDebtObj ||
+                            (Array.isArray(item.debtDistributions) && item.debtDistributions.length > 0)
+                        );
+                        return (
+                          <span
+                            style={{
+                              background: isDebtCollectionItem && !hasSpecificDebtAssigned
+                                ? (isLight ? "rgba(245, 158, 11, 0.12)" : "rgba(245, 158, 11, 0.18)")
+                                : (isLight ? "rgba(16, 185, 129, 0.1)" : "rgba(16, 185, 129, 0.18)"),
+                              border: isDebtCollectionItem && !hasSpecificDebtAssigned
+                                ? "1px solid rgba(245, 158, 11, 0.4)"
+                                : (isLight ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(16, 185, 129, 0.4)"),
+                              padding: "2px 8px",
+                              borderRadius: "6px",
+                              fontSize: "0.70rem",
+                              color: isDebtCollectionItem && !hasSpecificDebtAssigned
+                                ? (isLight ? "#b45309" : "#fcd34d")
+                                : (isLight ? "#047857" : "#34d399"),
+                              fontWeight: 700,
+                            }}
+                          >
+                            {isDebtCollectionItem
+                              ? hasSpecificDebtAssigned
+                                ? `✓ Abonado a: ${linkedDebtObj ? `${linkedDebtObj.debtor || linkedDebtObj.creditor} (${linkedDebtObj.concept})` : (item.participantName || item.debtName || item.budgetItemName)}`
+                                : "⏳ Falta vincular a cuál deuda/préstamo abona"
+                              : `✓ ${resolvedRubroDisplayName || item.budgetItemName || "Ingreso Registrado"}`}
+                          </span>
+                        );
+                      })()}
                     </>
                   ) : (
                     <>
@@ -2164,7 +2182,34 @@ export default function ExpensesLogSection({
                       </button>
                     )}
 
-                  {!isLoan && !item.isDebtCollection && (onReclassifyMovement || onConvertExpenseToCardPayment) && (
+                  {(isDebtCollectionItem || isIncome) && onReclassifyMovement && (
+                    <button
+                      type="button"
+                      onClick={() => setAssignModalItem({ ...item, _initialAssignTab: "debt" })}
+                      className="expense-action-pill"
+                      style={{
+                        background: item.debtId
+                          ? "transparent"
+                          : (isLight ? "rgba(245, 158, 11, 0.14)" : "rgba(245, 158, 11, 0.2)"),
+                        border: item.debtId
+                          ? (isLight ? "1px dashed rgba(0,0,0,0.18)" : "1px dashed rgba(255,255,255,0.16)")
+                          : (isLight ? "1px solid rgba(217, 119, 6, 0.45)" : "1px solid #f59e0b"),
+                        color: item.debtId
+                          ? "var(--text-muted)"
+                          : (isLight ? "#b45309" : "#fcd34d"),
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                      }}
+                      title="Vincular este cobro recibido a una deuda o préstamo activo para descontar su saldo sin duplicar el movimiento"
+                    >
+                      <span>🤝</span>{" "}
+                      {item.debtId || (Array.isArray(item.debtDistributions) && item.debtDistributions.length > 0)
+                        ? "Cambiar Deuda / Rubro"
+                        : "Asignar a Deuda / Préstamo"}
+                    </button>
+                  )}
+
+                  {!isLoan && !isDebtCollectionItem && !isIncome && (onReclassifyMovement || onConvertExpenseToCardPayment) && (
                     isAlreadyAssigned ? (
                       <button
                         type="button"

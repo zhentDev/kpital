@@ -488,6 +488,7 @@ object PocketOverlayManager {
             var wealthList = mutableListOf<Triple<String, String, String>>()
             var needsList = mutableListOf<Triple<String, String, String>>()
             var wantsList = mutableListOf<Triple<String, String, String>>()
+            var debtsList = mutableListOf<Triple<String, String, String>>()
 
             try {
                 val respStr = Core.fetchMobileBudgetItems()
@@ -507,6 +508,11 @@ object PocketOverlayManager {
                     for (i in 0 until waArr.length()) {
                         val o = waArr.getJSONObject(i)
                         wantsList.add(Triple(o.optString("id"), o.optString("name"), o.optString("icon", "🍷")))
+                    }
+                    val dArr = json.optJSONArray("debts") ?: JSONArray()
+                    for (i in 0 until dArr.length()) {
+                        val o = dArr.getJSONObject(i)
+                        debtsList.add(Triple(o.optString("id"), o.optString("name"), o.optString("icon", "🤝")))
                     }
                 }
             } catch (e: Exception) {
@@ -546,6 +552,7 @@ object PocketOverlayManager {
                     wealthList = wealthList,
                     needsList = needsList,
                     wantsList = wantsList,
+                    debtsList = debtsList,
                     onRubroSelected = { rId, rName, rPillar ->
                         submitFinalOverlayTransaction(
                             appContext = appContext,
@@ -574,13 +581,24 @@ object PocketOverlayManager {
         wealthList: List<Triple<String, String, String>>,
         needsList: List<Triple<String, String, String>>,
         wantsList: List<Triple<String, String, String>>,
+        debtsList: List<Triple<String, String, String>> = emptyList(),
         onRubroSelected: (String, String, String) -> Unit
     ) {
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
         if (isCreditIncoming) {
-            // ── MODO ENTRADA DE DINERO (NO MOSTRAR RUBROS DE GASTO) ──
-            addOverlayPillarTag(appContext, layout, "💸 Cobros & Deudas Pagadas (Recomendado 1 Toque)", "#10b981", "#052e16")
-            addOverlayRubroButton(appContext, layout, "Deudas Pagadas (Cobro de Préstamo / Vaca)", "💸", "#10b981") {
+            // ── MODO ENTRADA DE DINERO: SELECCIÓN DIRECTA DE DEUDA / PRÉSTAMO ACTIVO ──
+            if (debtsList.isNotEmpty()) {
+                addOverlayPillarTag(appContext, layout, "🤝 ¿A cuál préstamo o deuda abona? (Descuenta saldo en 1 toque)", "#f59e0b", "#271a05")
+                for (d in debtsList) {
+                    val personTitle = d.second.split("•").firstOrNull()?.trim() ?: d.second
+                    addOverlayRubroButton(appContext, layout, d.second, d.third, "#f59e0b") {
+                        onRubroSelected(d.first, "💸 Deudas Pagadas • $personTitle", "income")
+                    }
+                }
+            }
+
+            addOverlayPillarTag(appContext, layout, "💸 Cobro General (Sin deuda específica)", "#10b981", "#052e16")
+            addOverlayRubroButton(appContext, layout, "Deudas Pagadas (Asignar deuda después en Web)", "💸", "#10b981") {
                 onRubroSelected("debt_collection", "💸 Deudas Pagadas (Cobro de Préstamo)", "income")
             }
 
