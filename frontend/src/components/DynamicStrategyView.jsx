@@ -115,8 +115,12 @@ export default function DynamicStrategyView({
     ];
   });
 
+  const [isLoadingRebalances, setIsLoadingRebalances] = useState(true);
+  const [isSavingRebalance, setIsSavingRebalance] = useState(false);
+
   useEffect(() => {
     let isMounted = true;
+    setIsLoadingRebalances(true);
     fetchRebalances(strategy.id)
       .then(async (data) => {
         if (!isMounted) return;
@@ -146,6 +150,9 @@ export default function DynamicStrategyView({
       })
       .catch((e) => {
         console.warn("Could not fetch rebalances from backend for strategy", strategy.id, e);
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingRebalances(false);
       });
     return () => {
       isMounted = false;
@@ -882,6 +889,7 @@ export default function DynamicStrategyView({
   };
 
   const handleSaveRebalance = async () => {
+    if (isSavingRebalance) return;
     if (!date) {
       toast.error("Por favor selecciona una fecha válida");
       return;
@@ -891,6 +899,7 @@ export default function DynamicStrategyView({
       return;
     }
 
+    setIsSavingRebalance(true);
     const updated = [
       ...rebalances.filter((r) => r.rebalance_date !== date),
       {
@@ -916,6 +925,7 @@ export default function DynamicStrategyView({
       console.warn("Backend save failed", e);
       toast.error(`Error guardando rebalanceo del ${date} en la nube`);
     } finally {
+      setIsSavingRebalance(false);
       // Refrescar inmediatamente los cálculos de NAV y la gráfica sin recargar la página
       setNavRefreshKey((prev) => prev + 1);
     }
@@ -3760,15 +3770,70 @@ export default function DynamicStrategyView({
           <button
             type="button"
             className="btn btn-primary"
+            disabled={isSavingRebalance}
             onClick={handleSaveRebalance}
-            style={{ width: "100%", padding: "12px", fontSize: "0.85rem", fontWeight: 700 }}
+            style={{
+              width: "100%",
+              padding: "12px",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+              cursor: isSavingRebalance ? "not-allowed" : "pointer",
+              opacity: isSavingRebalance ? 0.78 : 1,
+            }}
           >
-            💾 Guardar Rebalanceo ({date})
+            {isSavingRebalance ? (
+              <>
+                <span
+                  className="spinner"
+                  style={{
+                    width: 15,
+                    height: 15,
+                    borderWidth: 2,
+                    margin: 0,
+                    borderTopColor: isLight ? "#ffffff" : "#000000",
+                  }}
+                />
+                <span>Guardando rebalanceo ({date}) y recalculando…</span>
+              </>
+            ) : (
+              `💾 Guardar Rebalanceo (${date})`
+            )}
           </button>
         </div>
 
         {/* Historial de Rebalanceos Fechados */}
         <div className="card fade-up" style={{ padding: "20px" }}>
+          {(isLoadingRebalances || isSavingRebalance) && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "9px 14px",
+                marginBottom: 12,
+                borderRadius: "var(--radius-sm)",
+                background: isLight ? "rgba(2, 132, 199, 0.08)" : "rgba(0, 229, 255, 0.08)",
+                border: isLight ? "1px solid rgba(2, 132, 199, 0.3)" : "1px solid rgba(0, 229, 255, 0.3)",
+                color: isLight ? "#0369a1" : "#38bdf8",
+                fontSize: "0.78rem",
+                fontWeight: 600,
+              }}
+            >
+              <span
+                className="spinner"
+                style={{ width: 14, height: 14, borderWidth: 2, margin: 0, flexShrink: 0 }}
+              />
+              <span>
+                {isSavingRebalance
+                  ? `Guardando rebalanceo del ${date} y actualizando historial…`
+                  : "Cargando historial de rebalanceos…"}
+              </span>
+            </div>
+          )}
           <h3
             style={{
               margin: "0 0 14px 0",

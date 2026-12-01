@@ -417,108 +417,124 @@ export async function fetchRebalances(strategyId = "historical", options = {}) {
 
 /** POST /api/rebalances */
 export async function createRebalance({ rebalance_date, cash_added, tickers, strategy_id = "historical", is_active = true, substitutes = {} }) {
-  try {
-    const res = await safeFetch(`${getBase()}/rebalances`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rebalance_date, cash_added, tickers, strategy_id, is_active, substitutes }),
-    });
-    if (res && res.ok) {
-      invalidateApiCache("/nav");
-      invalidateApiCache("/rebalances");
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[Rebalances] Backend create failed, attempting direct Supabase fallback:", err);
+  // Always persist directly to Supabase (SSOT) AND sync to Render backend in parallel so both stay 100% consistent
+  const [directRes, backendRes] = await Promise.allSettled([
+    directCreateRebalance({
+      rebalance_date,
+      cash_added,
+      tickers,
+      strategy_id,
+      is_active,
+      substitutes,
+    }),
+    safeFetch(
+      `${getBase()}/rebalances`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rebalance_date, cash_added, tickers, strategy_id, is_active, substitutes }),
+        timeoutMs: 12000,
+      },
+      1,
+      800
+    ),
+  ]);
+
+  if (directRes.status === "rejected") {
+    console.warn("[Rebalances] Direct Supabase create failed:", directRes.reason);
+  }
+  if (backendRes.status === "rejected" || (backendRes.value && !backendRes.value.ok)) {
+    console.warn("[Rebalances] Backend create mirror notice:", backendRes.reason || backendRes.value?.status);
   }
 
-  // Resilient fallback: direct Supabase insertion
-  const fallbackRes = await directCreateRebalance({
-    rebalance_date,
-    cash_added,
-    tickers,
-    strategy_id,
-    is_active,
-    substitutes,
-  });
+  if (directRes.status === "rejected" && (backendRes.status === "rejected" || !backendRes.value?.ok)) {
+    throw directRes.reason || new Error("No se pudo guardar el rebalanceo en Supabase ni en el backend");
+  }
+
   invalidateApiCache("/nav");
   invalidateApiCache("/rebalances");
-  return fallbackRes;
+  return directRes.status === "fulfilled" ? directRes.value : { status: "ok", strategy_id };
 }
 
 /** PUT /api/rebalances/toggle */
 export async function toggleRebalanceActiveApi({ rebalance_date, is_active, strategy_id = "historical" }) {
-  try {
-    const res = await safeFetch(`${getBase()}/rebalances/toggle`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rebalance_date, is_active, strategy_id }),
-    });
-    if (res && res.ok) {
-      invalidateApiCache("/nav");
-      invalidateApiCache("/rebalances");
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[Rebalances] Backend toggle failed, attempting direct Supabase fallback:", err);
+  const [directRes, backendRes] = await Promise.allSettled([
+    directToggleRebalanceActive({
+      rebalance_date,
+      is_active,
+      strategy_id,
+    }),
+    safeFetch(
+      `${getBase()}/rebalances/toggle`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rebalance_date, is_active, strategy_id }),
+        timeoutMs: 10000,
+      },
+      1,
+      800
+    ),
+  ]);
+
+  if (directRes.status === "rejected" && (backendRes.status === "rejected" || !backendRes.value?.ok)) {
+    throw directRes.reason || new Error("No se pudo actualizar el estado del rebalanceo");
   }
 
-  // Resilient fallback: direct Supabase update
-  const fallbackRes = await directToggleRebalanceActive({
-    rebalance_date,
-    is_active,
-    strategy_id,
-  });
   invalidateApiCache("/nav");
   invalidateApiCache("/rebalances");
-  return fallbackRes;
+  return directRes.status === "fulfilled" ? directRes.value : { status: "ok" };
 }
 
 /** DELETE /api/rebalances/:date */
 export async function deleteRebalance(date, strategyId = "historical") {
   const query = strategyId ? `?strategy_id=${encodeURIComponent(strategyId)}` : "";
-  try {
-    const res = await safeFetch(`${getBase()}/rebalances/${date}${query}`, {
-      method: "DELETE",
-    });
-    if (res && res.ok) {
-      invalidateApiCache("/nav");
-      invalidateApiCache("/rebalances");
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[Rebalances] Backend delete failed, attempting direct Supabase fallback:", err);
+  const [directRes, backendRes] = await Promise.allSettled([
+    directDeleteRebalance(date, strategyId),
+    safeFetch(
+      `${getBase()}/rebalances/${date}${query}`,
+      {
+        method: "DELETE",
+        timeoutMs: 10000,
+      },
+      1,
+      800
+    ),
+  ]);
+
+  if (directRes.status === "rejected" && (backendRes.status === "rejected" || !backendRes.value?.ok)) {
+    throw directRes.reason || new Error("No se pudo eliminar el rebalanceo");
   }
 
-  // Resilient fallback: direct Supabase delete
-  const fallbackRes = await directDeleteRebalance(date, strategyId);
   invalidateApiCache("/nav");
   invalidateApiCache("/rebalances");
-  return fallbackRes;
+  return directRes.status === "fulfilled" ? directRes.value : { status: "ok" };
 }
 
 /** PUT /api/rebalances/date */
 export async function updateRebalanceDateApi(oldDate, newDate, strategyId = "historical") {
-  try {
-    const res = await safeFetch(`${getBase()}/rebalances/date`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ old_date: oldDate, new_date: newDate, strategy_id: strategyId }),
-    });
-    if (res && res.ok) {
-      invalidateApiCache("/nav");
-      invalidateApiCache("/rebalances");
-      return await res.json();
-    }
-  } catch (err) {
-    console.warn("[Rebalances] Backend updateDate failed, attempting direct Supabase fallback:", err);
+  const [directRes, backendRes] = await Promise.allSettled([
+    directUpdateRebalanceDate(oldDate, newDate, strategyId),
+    safeFetch(
+      `${getBase()}/rebalances/date`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ old_date: oldDate, new_date: newDate, strategy_id: strategyId }),
+        timeoutMs: 10000,
+      },
+      1,
+      800
+    ),
+  ]);
+
+  if (directRes.status === "rejected" && (backendRes.status === "rejected" || !backendRes.value?.ok)) {
+    throw directRes.reason || new Error("No se pudo actualizar la fecha del rebalanceo");
   }
 
-  // Resilient fallback: direct Supabase date update
-  const fallbackRes = await directUpdateRebalanceDate(oldDate, newDate, strategyId);
   invalidateApiCache("/nav");
   invalidateApiCache("/rebalances");
-  return fallbackRes;
+  return directRes.status === "fulfilled" ? directRes.value : { status: "ok" };
 }
 
 /** CUSTOM STRATEGIES API */

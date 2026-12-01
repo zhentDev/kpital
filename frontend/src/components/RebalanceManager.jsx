@@ -19,6 +19,8 @@ export default function RebalanceManager({ onRefresh }) {
   const { numSlots = 15, investment = 2000 } = currentSettings;
   const [rebalances, setRebalances] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [busyActionLabel, setBusyActionLabel] = useState("");
   const [error, setError] = useState(null);
 
   // Form State
@@ -134,10 +136,13 @@ export default function RebalanceManager({ onRefresh }) {
   };
 
   const handleSubmit = async () => {
+    if (isSaving) return;
     if (formTickers.length === 0) {
       toast.error("Debes agregar al menos 1 posición al rebalanceo");
       return;
     }
+    setIsSaving(true);
+    setBusyActionLabel(`Guardando rebalanceo del ${date} y sincronizando historial...`);
     try {
       await createRebalance({
         rebalance_date: date,
@@ -152,26 +157,39 @@ export default function RebalanceManager({ onRefresh }) {
       );
     } catch (e) {
       toast.error("Error guardando el rebalanceo: " + e.message);
+    } finally {
+      setIsSaving(false);
+      setBusyActionLabel("");
     }
   };
 
   const handleDelete = async (delDate) => {
+    if (isSaving) return;
     const isConfirmed = await toastConfirm(
       `¿Estás seguro de eliminar por completo el grupo de rebalanceo del ${delDate}?`,
     );
     if (!isConfirmed) return;
+    setIsSaving(true);
+    setBusyActionLabel(`Eliminando rebalanceo del ${delDate}...`);
     try {
       await deleteRebalance(delDate);
       await loadRebalances();
       onRefresh?.();
+      toast.success(`Rebalanceo del ${delDate} eliminado`);
     } catch (e) {
       toast.error("Error eliminando: " + e.message);
+    } finally {
+      setIsSaving(false);
+      setBusyActionLabel("");
     }
   };
 
   // Toggle Activo / Inactivo en RebalanceManager
   const handleToggleActive = async (targetDate, currentActive) => {
+    if (isSaving) return;
     const newStatus = !currentActive;
+    setIsSaving(true);
+    setBusyActionLabel(newStatus ? `Activando rebalanceo ${targetDate}...` : `Desactivando rebalanceo ${targetDate}...`);
     try {
       await toggleRebalanceActiveApi({
         rebalance_date: targetDate,
@@ -187,6 +205,9 @@ export default function RebalanceManager({ onRefresh }) {
       );
     } catch (e) {
       toast.error("Error al cambiar estado: " + e.message);
+    } finally {
+      setIsSaving(false);
+      setBusyActionLabel("");
     }
   };
 
@@ -343,6 +364,30 @@ export default function RebalanceManager({ onRefresh }) {
           <span>⚡ + Rebalancear</span>
         </button>
       </div>
+
+      {/* INDICADOR DE CARGA / SINCRONIZACIÓN ACTIVA */}
+      {(isSaving || loading) && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "10px 14px",
+            borderRadius: "var(--radius-sm)",
+            background: isLight ? "rgba(2, 132, 199, 0.08)" : "rgba(0, 229, 255, 0.08)",
+            border: isLight ? "1px solid rgba(2, 132, 199, 0.3)" : "1px solid rgba(0, 229, 255, 0.3)",
+            color: isLight ? "#0369a1" : "#38bdf8",
+            fontSize: "0.78rem",
+            fontWeight: 600,
+          }}
+        >
+          <span
+            className="spinner"
+            style={{ width: 15, height: 15, borderWidth: 2, margin: 0, flexShrink: 0 }}
+          />
+          <span>{busyActionLabel || "Cargando historial de rebalanceos..."}</span>
+        </div>
+      )}
 
       {/* TAB CONTENT: HISTORY */}
       {activeTab === "history" && (
@@ -622,7 +667,7 @@ export default function RebalanceManager({ onRefresh }) {
                 borderRadius: "4px",
                 border: "1px solid var(--border)",
                 background: "var(--bg-surface)",
-                color: "#fff",
+                color: "var(--text-primary)",
                 fontSize: "0.78rem",
                 fontFamily: "'JetBrains Mono', monospace",
               }}
@@ -868,16 +913,39 @@ export default function RebalanceManager({ onRefresh }) {
 
         <button
           className="btn btn-primary"
+          disabled={isSaving}
           style={{
             marginTop: "18px",
             width: "100%",
             padding: "12px",
             fontSize: "0.85rem",
             fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            cursor: isSaving ? "not-allowed" : "pointer",
+            opacity: isSaving ? 0.78 : 1,
           }}
           onClick={handleSubmit}
         >
-          Guardar Rebalanceo ({date})
+          {isSaving ? (
+            <>
+              <span
+                className="spinner"
+                style={{
+                  width: 15,
+                  height: 15,
+                  borderWidth: 2,
+                  margin: 0,
+                  borderTopColor: isLight ? "#ffffff" : "#000000",
+                }}
+              />
+              <span>Guardando rebalanceo ({date})…</span>
+            </>
+          ) : (
+            `Guardar Rebalanceo (${date})`
+          )}
         </button>
         </div>
       )}
