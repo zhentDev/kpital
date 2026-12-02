@@ -2234,6 +2234,7 @@ export default function CashFlowHub() {
           wants={periodWants}
           wealth={periodWealth}
           expensesLog={expensesLog}
+          creditCardPayments={creditCardPayments}
           debts={debts}
           activePeriod={activePeriod}
           currency={currency}

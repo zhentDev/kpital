@@ -14,6 +14,7 @@ export default function CashFlowSankey({
   wants = [],
   wealth = [],
   expensesLog = [],
+  creditCardPayments = [],
   debts = [],
   activePeriod,
   currency = "COP",
@@ -92,25 +93,15 @@ export default function CashFlowSankey({
     let lPending = 0;
     let lRepaid = 0;
 
-    (expensesLog || []).forEach((tx) => {
-      if (!tx) return;
-      if (tx.period && activePeriod && tx.period !== activePeriod) return;
+    // Primero detectamos préstamos originados en ESTE periodo para no duplicar sus abonos del mismo mes
+    const samePeriodLoanDebtIds = new Set();
+    const periodTxs = (expensesLog || []).filter(
+      (tx) => tx && (!tx.period || !activePeriod || tx.period === activePeriod)
+    );
 
+    periodTxs.forEach((tx) => {
       const isCreditTx = tx.type === "credit" || tx.budgetItemType === "income";
-      if (isCreditTx) {
-        const isStandaloneDebtCollection =
-          (tx.budgetItemId === "debt_collection" ||
-            tx.isDebtCollection ||
-            tx.isDebtPayment ||
-            (tx.budgetItemName || "").toLowerCase().includes("deudas pagadas")) &&
-          !tx.debtId;
-        if (isStandaloneDebtCollection) {
-          const amt = Number(tx.amount) || 0;
-          lRepaid += amt;
-          lGross += amt;
-        }
-        return;
-      }
+      if (isCreditTx) return;
 
       const isHormiga =
         tx.budgetItemId === "want_gastos_hormiga" ||
@@ -131,6 +122,34 @@ export default function CashFlowSankey({
         lGross += grossLoan;
         lPending += eff.pendingLoan;
         lRepaid += eff.repaidAmount;
+
+        if (tx.debtId) samePeriodLoanDebtIds.add(tx.debtId);
+        (debts || []).forEach((d) => {
+          if (d && (d.originMovementId === tx.id || d.linkedExpenseId === tx.id)) {
+            samePeriodLoanDebtIds.add(d.id);
+          }
+        });
+      }
+    });
+
+    // Luego sumamos TODOS los cobros de deuda recibidos en este periodo (incluso de préstamos de meses anteriores)
+    periodTxs.forEach((tx) => {
+      const isCreditTx = tx.type === "credit" || tx.budgetItemType === "income";
+      if (!isCreditTx) return;
+      const isDebtCollectionTx = Boolean(
+        tx.budgetItemId === "debt_collection" ||
+          tx.isDebtCollection ||
+          tx.isDebtPayment ||
+          (tx.budgetItemName || "").toLowerCase().includes("deudas pagadas")
+      );
+      if (!isDebtCollectionTx) return;
+      // Si el préstamo original ya fue contabilizado en este mismo periodo, evitar doble conteo
+      if (tx.debtId && samePeriodLoanDebtIds.has(tx.debtId)) return;
+
+      const amt = Number(tx.amount) || 0;
+      if (amt > 0) {
+        lRepaid += amt;
+        lGross += amt;
       }
     });
 
@@ -141,6 +160,49 @@ export default function CashFlowSankey({
       totalLoansRepaid: lRepaid,
     };
   }, [expensesLog, debts, activePeriod]);
+
+  // ── 1c. Calculate Credit Card Payments for the Active Period ──
+  const { cardPaymentGroups, totalCardPayments } = useMemo(() => {
+    const groupsMap = new Map();
+    let total = 0;
+
+    (creditCardPayments || []).forEach((p) => {
+      if (!p) return;
+      if (p.period && activePeriod && p.period !== activePeriod) return;
+      const amt = Number(p.amount) || 0;
+      if (amt <= 0) return;
+
+      const deductedInBudget = Array.isArray(p.budgetDeductions)
+        ? p.budgetDeductions.reduce((s, d) => s + (Number(d.amount) || 0), 0)
+        : 0;
+      const unallocated = Math.max(0, amt - deductedInBudget);
+
+      const key = p.cardId || p.card_id || p.cardName || p.card_name || "card_generic";
+      const label = p.cardName || p.card_name || "Tarjeta de Crédito";
+      const existing = groupsMap.get(key);
+      if (existing) {
+        existing.amount += amt;
+        existing.unallocatedAmount += unallocated;
+        existing.count += 1;
+      } else {
+        groupsMap.set(key, {
+          id: `card_pay_${String(key).replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+          cardId: key,
+          name: `Pago ${label}`,
+          cardLabel: label,
+          amount: amt,
+          unallocatedAmount: unallocated,
+          count: 1,
+        });
+      }
+      total += amt;
+    });
+
+    return {
+      cardPaymentGroups: Array.from(groupsMap.values()),
+      totalCardPayments: total,
+    };
+  }, [creditCardPayments, activePeriod]);
 
   // ── 2. Build SVG Nodes & Layout Coordinates ──────────
   const layout = useMemo(() => {
@@ -192,6 +254,18 @@ export default function CashFlowSankey({
         glowColor: "#fbbf24",
       },
     ];
+
+    if (totalCardPayments > 0) {
+      pillars.push({
+        id: "pillar_cards",
+        pillarType: "cards",
+        name: "💳 Pago de Tarjetas",
+        amount: totalCardPayments,
+        isCardPillar: true,
+        color: isLight ? "#4f46e5" : "#818cf8", // Índigo vibrante para pagos de TC
+        glowColor: "#818cf8",
+      });
+    }
 
     if (freeCashFlow > 0) {
       pillars.push({
@@ -270,9 +344,24 @@ export default function CashFlowSankey({
         pillarType: "loans",
         color: isLight ? "#059669" : "#10b981",
       },
+      ...cardPaymentGroups.map((cg) => ({
+        id: cg.id,
+        cardId: cg.cardId,
+        name: cg.name,
+        cardLabel: cg.cardLabel,
+        icon: "💳",
+        amount: cg.amount,
+        unallocatedAmount: cg.unallocatedAmount,
+        paymentCount: cg.count,
+        isDynamicCardPayment: true,
+        pillarId: "pillar_cards",
+        pillarType: "cards",
+        color: isLight ? "#4f46e5" : "#818cf8",
+      })),
     ].filter((d) => {
       if (d.isDynamicLoan) return totalLoansPending > 0;
       if (d.isDynamicDebtPaid) return totalLoansRepaid > 0;
+      if (d.isDynamicCardPayment) return d.amount > 0;
       return d.amount > 0 || d.isDynamicHormiga;
     });
 
@@ -324,11 +413,14 @@ export default function CashFlowSankey({
       const isHormigaNode = Boolean(item.isDynamicHormiga);
       const isLoanNode = Boolean(item.isDynamicLoan);
       const isDebtPaidNode = Boolean(item.isDynamicDebtPaid);
+      const isCardPaymentNode = Boolean(item.isDynamicCardPayment);
       const budgeted = Number(item.amount) || 0;
       const pct = totalInflow > 0 ? ((budgeted / totalInflow) * 100).toFixed(1) : 0;
 
       // Real execution matching from expensesLog with dynamic loan liberation
-      const matchingTxs = (expensesLog || []).filter((tx) => {
+      const matchingTxs = isCardPaymentNode
+        ? []
+        : (expensesLog || []).filter((tx) => {
         if (tx.period && activePeriod && tx.period !== activePeriod) return false;
         if (isDebtPaidNode) {
           return Boolean(
@@ -374,7 +466,13 @@ export default function CashFlowSankey({
       let pendingLoanAmount = 0;
       let purePersonalSpent = 0;
 
-      if (isDebtPaidNode) {
+      if (isCardPaymentNode) {
+        grossSpent = budgeted;
+        spent = budgeted;
+        liberatedAmount = 0;
+        pendingLoanAmount = 0;
+        purePersonalSpent = Number(item.unallocatedAmount ?? budgeted);
+      } else if (isDebtPaidNode) {
         grossSpent = totalLoansGross;
         spent = totalLoansRepaid;
         liberatedAmount = totalLoansRepaid;
@@ -398,7 +496,9 @@ export default function CashFlowSankey({
       }
 
       const effectiveDisplayAmount =
-        isHormigaNode && budgeted === 0
+        isCardPaymentNode
+          ? budgeted
+          : isHormigaNode && budgeted === 0
           ? spent
           : isDebtPaidNode
           ? totalLoansRepaid > 0
@@ -409,7 +509,9 @@ export default function CashFlowSankey({
             ? totalLoansPending
             : totalLoansGross
           : budgeted;
-      const progressPct = isDebtPaidNode
+      const progressPct = isCardPaymentNode
+        ? 100
+        : isDebtPaidNode
         ? totalLoansGross > 0
           ? Math.min(100, (totalLoansRepaid / totalLoansGross) * 100)
           : totalLoansRepaid > 0
@@ -422,12 +524,18 @@ export default function CashFlowSankey({
         : budgeted > 0
         ? (spent / budgeted) * 100
         : 0;
-      const remaining = isDebtPaidNode || isLoanNode ? totalLoansPending : Math.max(0, budgeted - spent);
+      const remaining = isCardPaymentNode
+        ? 0
+        : isDebtPaidNode || isLoanNode
+        ? totalLoansPending
+        : Math.max(0, budgeted - spent);
 
       let isPaid = false;
       let isExceeded = false;
       let isNearLimit = false;
-      let isActive = isDebtPaidNode
+      let isActive = isCardPaymentNode
+        ? budgeted > 0
+        : isDebtPaidNode
         ? totalLoansRepaid > 0
         : isLoanNode
         ? totalLoansPending > 0 || totalLoansGross > 0
@@ -438,9 +546,12 @@ export default function CashFlowSankey({
       // Needs: Azul Cielo / Índigo Eléctrico
       // Wants: Púrpura / Fucsia Radiante
       // Loans: Ámbar / Dorado Retornable
+      // Cards: Índigo / Violeta Eléctrico
       const pType =
         item.pillarType ||
-        (isLoanNode
+        (isCardPaymentNode
+          ? "cards"
+          : isLoanNode
           ? "loans"
           : item.id?.startsWith("wealth")
           ? "wealth"
@@ -455,7 +566,15 @@ export default function CashFlowSankey({
       let liquidColorStart = item.color;
       let liquidColorEnd = item.color;
 
-      if (isDebtPaidNode) {
+      if (isCardPaymentNode) {
+        statusLabel = "✅ Pagada";
+        statusColor = isLight ? "#4338ca" : "#c7d2fe";
+        statusBg = isLight ? "rgba(79, 70, 229, 0.15)" : "rgba(129, 140, 248, 0.24)";
+        isPaid = false; // Mantiene el estilo índigo distintivo de tarjetas en lugar de verde genérico
+        dynamicNodeColor = isLight ? "#4f46e5" : "#818cf8";
+        liquidColorStart = isLight ? "rgba(79, 70, 229, 0.24)" : "rgba(129, 140, 248, 0.34)";
+        liquidColorEnd = isLight ? "rgba(99, 102, 241, 0.10)" : "rgba(99, 102, 241, 0.16)";
+      } else if (isDebtPaidNode) {
         // ── NODO DEUDAS PAGADAS (COBROS RECUPERADOS QUE LIBERAN RUBRO) ──
         if (totalLoansRepaid > 0) {
           statusLabel = "✅ Recuperado";
@@ -632,6 +751,9 @@ export default function CashFlowSankey({
         isHormigaNode,
         isLoanNode,
         isDebtPaidNode,
+        isCardPaymentNode,
+        unallocatedAmount: isCardPaymentNode ? Number(item.unallocatedAmount ?? budgeted) : undefined,
+        paymentCount: item.paymentCount,
         name: item.name,
         icon: item.icon || "🎯",
         amount: effectiveDisplayAmount,
@@ -678,6 +800,8 @@ export default function CashFlowSankey({
       const pillarSpent = children.reduce((acc, c) => acc + (c.spent || 0), 0);
       const effectivePillarAmount = p.isLoanPillar
         ? Math.max(totalLoansGross, totalLoansPending + totalLoansRepaid)
+        : p.isCardPillar
+        ? totalCardPayments
         : p.id === "pillar_wants"
         ? Math.max(p.amount, p.amount + hormigaSpent)
         : p.amount;
@@ -692,7 +816,7 @@ export default function CashFlowSankey({
         pct,
         spent: pillarSpent,
         progressPct: pillarProgressPct,
-        isActive: pillarSpent > 0 || p.isLoanPillar,
+        isActive: pillarSpent > 0 || p.isLoanPillar || p.isCardPillar,
         col: 2,
         x: colX[2],
         y,
@@ -703,9 +827,20 @@ export default function CashFlowSankey({
 
     // ── Position Column 1 Node (Central Net Income Hub — Enriched & Perfectly Centered) ──
     const totalExecutedReal = col3Nodes
-      .filter((n) => !n.isLoanNode)
-      .reduce((acc, n) => acc + (Number(n.spent) || 0), 0);
-    const hubH = 160;
+      .filter((n) => !n.isLoanNode && !n.isDebtPaidNode)
+      .reduce((acc, n) => {
+        if (n.isCardPaymentNode) {
+          return acc + (Number(n.unallocatedAmount ?? n.spent) || 0);
+        }
+        return acc + (Number(n.spent) || 0);
+      }, 0);
+    const hubMetricsCount =
+      1 + // Ejecutado
+      (totalCardPayments > 0 ? 1 : 0) +
+      (totalLoansRepaid > 0 ? 1 : 0) +
+      (totalLoansPending > 0 ? 1 : 0) +
+      (hormigaSpent > 0 ? 1 : 0);
+    const hubH = Math.max(150, 92 + Math.min(5, hubMetricsCount) * 18);
     const hubW = nodeWidth + 28;
     const col1Node = {
       id: "net_income_hub",
@@ -714,7 +849,9 @@ export default function CashFlowSankey({
       amount: totalInflow,
       totalAllocated,
       totalExecutedReal,
+      totalCardPayments,
       totalLoansPending,
+      totalLoansRepaid,
       hormigaSpent,
       freeCashFlow,
       pct: 100,
@@ -806,6 +943,8 @@ export default function CashFlowSankey({
             ? "#fda4af"
             : dest.isNearLimit
             ? "#fde68a"
+            : dest.pillarType === "cards"
+            ? (isLight ? "#4f46e5" : "#818cf8")
             : dest.pillarType === "wealth"
             ? (isLight ? "#059669" : "#34d399")
             : dest.pillarType === "needs"
@@ -839,6 +978,8 @@ export default function CashFlowSankey({
     totalLoansGross,
     totalLoansPending,
     totalLoansRepaid,
+    cardPaymentGroups,
+    totalCardPayments,
     expensesLog,
     debts,
     activePeriod,
@@ -1019,8 +1160,27 @@ export default function CashFlowSankey({
                   transition: "all 0.15s ease",
                 }}
               >
-                🟠 Préstamos (Por Cobrar)
+                🟠 Préstamos & Deudas
               </button>
+              {totalCardPayments > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPillarFilter("cards")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "8px",
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    border: pillarFilter === "cards" ? "1.5px solid #6366f1" : "1px solid rgba(99, 102, 241, 0.28)",
+                    background: pillarFilter === "cards" ? (isLight ? "#e0e7ff" : "rgba(99, 102, 241, 0.22)") : "transparent",
+                    color: pillarFilter === "cards" ? (isLight ? "#4338ca" : "#c7d2fe") : "var(--text-muted)",
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  💳 Pago Tarjetas
+                </button>
+              )}
             </div>
 
             {/* Leyenda complementaria */}
@@ -1434,12 +1594,12 @@ export default function CashFlowSankey({
                   transform={`translate(${node.x}, ${node.y})`}
                   className={nodePulseClass}
                   style={{
-                    cursor: node.rawItem && onEditNode ? "pointer" : "default",
+                    cursor: node.rawItem && onEditNode && !node.isCardPaymentNode ? "pointer" : "default",
                     opacity: nodeOpacity,
                     transition: "opacity 0.25s ease, filter 0.25s ease",
                   }}
                   onClick={() => {
-                    if (node.rawItem && onEditNode) {
+                    if (node.rawItem && onEditNode && !node.isCardPaymentNode) {
                       onEditNode(node.rawItem, node.pillarType);
                     }
                   }}
@@ -1597,44 +1757,53 @@ export default function CashFlowSankey({
                         strokeDasharray="3 2"
                       />
 
-                      {/* Enriched Metric 1: Ejecutado Real */}
-                      <text
-                        x={node.width / 2}
-                        y={100}
-                        textAnchor="middle"
-                        fill={isLight ? "#334155" : "#cbd5e1"}
-                        fontSize={10.5}
-                        fontWeight={700}
-                        fontFamily="Inter, sans-serif"
-                      >
-                        🔥 Ejecutado: {formatAmount(node.totalExecutedReal || 0, currency)}
-                      </text>
-
-                      {/* Enriched Metric 2: Gastos Hormiga */}
-                      <text
-                        x={node.width / 2}
-                        y={121}
-                        textAnchor="middle"
-                        fill={isLight ? "#7e22ce" : "#e879f9"}
-                        fontSize={10.5}
-                        fontWeight={700}
-                        fontFamily="Inter, sans-serif"
-                      >
-                        🐜 Gastos Hormiga: {formatAmount(node.hormigaSpent || 0, currency)}
-                      </text>
-
-                      {/* Enriched Metric 3: Préstamos por Cobrar */}
-                      <text
-                        x={node.width / 2}
-                        y={142}
-                        textAnchor="middle"
-                        fill={isLight ? "#b45309" : "#fcd34d"}
-                        fontSize={10.5}
-                        fontWeight={700}
-                        fontFamily="Inter, sans-serif"
-                      >
-                        🤝 Por Cobrar: {formatAmount(node.totalLoansPending || 0, currency)}
-                      </text>
+                      {/* Enriched Dynamic Hub Metrics */}
+                      {(() => {
+                        const hubLines = [
+                          {
+                            text: `🔥 Ejecutado: ${formatAmount(node.totalExecutedReal || 0, currency)}`,
+                            fill: isLight ? "#334155" : "#cbd5e1",
+                          },
+                        ];
+                        if ((node.totalCardPayments || 0) > 0) {
+                          hubLines.push({
+                            text: `💳 Pago Tarjetas: ${formatAmount(node.totalCardPayments || 0, currency)}`,
+                            fill: isLight ? "#4338ca" : "#c7d2fe",
+                          });
+                        }
+                        if ((node.totalLoansRepaid || 0) > 0) {
+                          hubLines.push({
+                            text: `💸 Deudas Pagadas: +${formatAmount(node.totalLoansRepaid || 0, currency)}`,
+                            fill: isLight ? "#047857" : "#34d399",
+                          });
+                        }
+                        if ((node.totalLoansPending || 0) > 0) {
+                          hubLines.push({
+                            text: `🤝 Por Cobrar: ${formatAmount(node.totalLoansPending || 0, currency)}`,
+                            fill: isLight ? "#b45309" : "#fcd34d",
+                          });
+                        }
+                        if ((node.hormigaSpent || 0) > 0) {
+                          hubLines.push({
+                            text: `🐜 Hormiga: ${formatAmount(node.hormigaSpent || 0, currency)}`,
+                            fill: isLight ? "#7e22ce" : "#e879f9",
+                          });
+                        }
+                        return hubLines.map((line, idx) => (
+                          <text
+                            key={idx}
+                            x={node.width / 2}
+                            y={98 + idx * 18}
+                            textAnchor="middle"
+                            fill={line.fill}
+                            fontSize={10.3}
+                            fontWeight={700}
+                            fontFamily="Inter, sans-serif"
+                          >
+                            {line.text}
+                          </text>
+                        ));
+                      })()}
                     </g>
                   ) : (
                     /* ── Standard Nodes (Col 0, Col 2, Col 3) Vertically Centered ── */
@@ -1698,7 +1867,9 @@ export default function CashFlowSankey({
                         fontWeight={800}
                         fontFamily="JetBrains Mono, monospace"
                       >
-                        {node.col === 3 && node.isDebtPaidNode
+                        {node.col === 3 && node.isCardPaymentNode
+                          ? `${formatAmount(node.spent || 0, currency)} pagado`
+                          : node.col === 3 && node.isDebtPaidNode
                           ? `${formatAmount(node.spent || 0, currency)} cobrado`
                           : node.col === 3 && node.isLoanNode
                           ? `${formatAmount(node.pendingLoanAmount || 0, currency)} por cobrar`
@@ -1795,7 +1966,16 @@ export default function CashFlowSankey({
                 </div>
               )}
               <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 4 }}>
-                {hoveredItem.isExceeded || (hoveredItem.remaining || 0) < 0 ? (
+                {hoveredItem.isCardPaymentNode ? (
+                  <>
+                    💳 Pago aplicado a tarjeta ({hoveredItem.paymentCount || 1}{" "}
+                    {(hoveredItem.paymentCount || 1) === 1 ? "abono" : "abonos"})
+                  </>
+                ) : hoveredItem.isDebtPaidNode ? (
+                  <>
+                    💸 Total cobrado en este periodo: <strong style={{ color: "#10b981" }}>+{formatAmount(hoveredItem.spent || 0, currency)}</strong>
+                  </>
+                ) : hoveredItem.isExceeded || (hoveredItem.remaining || 0) < 0 ? (
                   <>
                     🚨 Sobregiro sobre presupuesto: <strong style={{ color: isLight ? "#e11d48" : "#ff2a5f" }}>-{formatAmount(Math.abs((hoveredItem.spent || 0) - (hoveredItem.amount || 0)), currency)}</strong>
                   </>
