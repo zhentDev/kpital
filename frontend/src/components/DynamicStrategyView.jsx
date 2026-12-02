@@ -23,6 +23,12 @@ import QuantumOrbitalLoader from "./QuantumOrbitalLoader";
 import HoldingsTable from "./HoldingsTable";
 import IndividualHoldingChart from "./IndividualHoldingChart";
 import FxRateExplorer from "./Common/FxRateExplorer";
+import {
+  buildRebalanceTickerOrigins,
+  formatPeriodShortLabel,
+  getPeriodStyle,
+  normalizePeriodDate,
+} from "../utils/rebalancePeriodColors";
 import { exportPortfolioExcel } from "../utils/exportReport";
 import { useTheme } from "../context/ThemeContext";
 import { getAssetInfo, getAssetSector, getAssetName } from "../utils/assetNames";
@@ -2892,6 +2898,7 @@ export default function DynamicStrategyView({
             <HoldingsTable
               holdings={filteredHoldings}
               closedHoldings={navData?.closed_holdings || []}
+              rebalances={rebalances}
               summary={{
                 ...(navData?.summary || {}),
                 active_invested: effectiveActiveInvested,
@@ -3857,18 +3864,25 @@ export default function DynamicStrategyView({
               overflowY: "auto",
             }}
           >
-            {rebalances.map((reb, idx) => {
+            {(() => {
+              const { perRebalance: originsByDate } = buildRebalanceTickerOrigins(rebalances);
+              return rebalances.map((reb, idx) => {
               const isCurrent = idx === rebalances.length - 1;
               const isAct = reb.isActive ?? reb.is_active ?? true;
               const subs = reb.substitutes || {};
+              const rebKey = normalizePeriodDate(reb.rebalance_date || reb.date);
+              const pStyle = getPeriodStyle(rebKey, isLight);
+              const originsMap = originsByDate[rebKey] || {};
+              const newCount = (reb.tickers || []).filter((t) => originsMap[t]?.isNew).length;
               return (
                 <div
                   key={reb.rebalance_date}
                   style={{
                     padding: "14px",
                     borderRadius: "var(--radius)",
-                    background: isCurrent ? `${strategy.color}10` : "var(--bg-surface)",
-                    border: `1px solid ${isCurrent ? `${strategy.color}4D` : "var(--border)"}`,
+                    background: isCurrent ? pStyle.bg : isLight ? "#ffffff" : "var(--bg-surface)",
+                    border: `1px solid ${isCurrent ? pStyle.border : "var(--border)"}`,
+                    borderLeft: `4px solid ${pStyle.accent}`,
                     opacity: isAct ? 1 : 0.65,
                     transition: "all 0.2s ease",
                   }}
@@ -3939,14 +3953,38 @@ export default function DynamicStrategyView({
                       ) : (
                         <>
                           <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: "50%",
+                              background: pStyle.accent,
+                              display: "inline-block",
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span
                             className="mono"
                             style={{
                               fontWeight: 800,
                               fontSize: "0.9rem",
-                              color: isCurrent ? strategy.color : "var(--text-primary)",
+                              color: pStyle.text,
                             }}
                           >
                             {reb.rebalance_date}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: "0.64rem",
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              background: pStyle.bg,
+                              border: `1px solid ${pStyle.border}`,
+                              color: pStyle.text,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {formatPeriodShortLabel(rebKey)}
+                            {idx > 0 && newCount > 0 ? ` · +${newCount} nuevas` : idx === 0 ? " · Inicial" : ""}
                           </span>
                           <button
                             type="button"
@@ -4057,6 +4095,10 @@ export default function DynamicStrategyView({
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     {reb.tickers?.map((t) => {
                       const sub = subs[t];
+                      const origin = originsMap[t];
+                      const isNewHere = Boolean(origin?.isNew);
+                      const originDate = origin?.entryDate || rebKey;
+                      const originStyle = getPeriodStyle(originDate, isLight);
                       return (
                         <span
                           key={t}
@@ -4067,18 +4109,47 @@ export default function DynamicStrategyView({
                             borderRadius: 5,
                             background: sub
                               ? isLight ? "rgba(245, 158, 11, 0.12)" : "rgba(245, 158, 11, 0.18)"
-                              : isLight ? "rgba(0,0,0,0.05)" : "rgba(255, 255, 255, 0.05)",
+                              : isNewHere
+                              ? pStyle.bg
+                              : isLight ? "rgba(0,0,0,0.04)" : "rgba(255, 255, 255, 0.05)",
                             border: sub
                               ? "1px solid rgba(245, 158, 11, 0.4)"
+                              : isNewHere
+                              ? `1px solid ${pStyle.border}`
                               : isLight ? "1px solid rgba(0,0,0,0.06)" : "1px solid rgba(255,255,255,0.06)",
-                            color: sub ? (isLight ? "#b45309" : "#fbbf24") : "var(--text-primary)",
+                            color: sub
+                              ? (isLight ? "#b45309" : "#fbbf24")
+                              : isNewHere
+                              ? pStyle.text
+                              : "var(--text-primary)",
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 4,
                           }}
-                          title={sub ? `Acción sustituta de ${sub} sugerida por Warren AI` : undefined}
+                          title={
+                            sub
+                              ? `Acción sustituta de ${sub} · Abierta en ${originDate}`
+                              : isNewHere
+                              ? `Nueva en este período (${rebKey})`
+                              : `Abierta desde ${originDate} (${formatPeriodShortLabel(originDate)})`
+                          }
                         >
+                          <span
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: "50%",
+                              background: originStyle.accent,
+                              display: "inline-block",
+                              flexShrink: 0,
+                            }}
+                          />
                           <strong>{t}</strong>
+                          {isNewHere && idx > 0 && !sub && (
+                            <span style={{ fontSize: "0.58rem", fontWeight: 800, opacity: 0.9 }}>
+                              NEW
+                            </span>
+                          )}
                           {sub && (
                             <span
                               style={{
@@ -4099,7 +4170,8 @@ export default function DynamicStrategyView({
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
         </div>
       </div>

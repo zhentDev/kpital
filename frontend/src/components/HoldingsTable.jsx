@@ -5,11 +5,19 @@ import { fetchStockAlerts, saveStockAlert, deleteStockAlert } from "../api/clien
 import { useAuthStore } from "../store/authStore";
 import { useTheme } from "../context/ThemeContext";
 import { getAssetSector } from "../utils/assetNames";
+import {
+  buildRebalanceTickerOrigins,
+  formatPeriodShortLabel,
+  getPeriodMonthKey,
+  getPeriodStyle,
+  normalizePeriodDate,
+} from "../utils/rebalancePeriodColors";
 import toast from "react-hot-toast";
 
 export default function HoldingsTable({
   holdings = [],
   closedHoldings = [],
+  rebalances = [],
   summary = {},
   investment,
   numSlots,
@@ -28,18 +36,93 @@ export default function HoldingsTable({
   const [mobileViewMode, setMobileViewMode] = useState("auto"); // 'auto' | 'card' | 'table'
   // null = orden por defecto original | 'desc' = mayor a menor hoy | 'asc' = menor a mayor hoy
   const [todaySortDir, setTodaySortDir] = useState(null);
+  // Filtro por periodo de apertura ('YYYY-MM' | null)
+  const [selectedPeriodFilter, setSelectedPeriodFilter] = useState(null);
   const { user } = useAuthStore();
   const { theme } = useTheme();
   const isLight = theme === "light";
 
-  // Reset to default order whenever switching strategy
+  // Reset to default order & filter whenever switching strategy
   useEffect(() => {
     setTodaySortDir(null);
+    setSelectedPeriodFilter(null);
   }, [strategyId]);
 
+  useEffect(() => {
+    setSelectedPeriodFilter(null);
+  }, [activeTab]);
+
+  // Mapa fallback de fecha de apertura por ticker desde historial de rebalanceos
+  const latestEntryByTicker = useMemo(() => {
+    if (!Array.isArray(rebalances) || rebalances.length === 0) return {};
+    return buildRebalanceTickerOrigins(rebalances).latestEntryByTicker || {};
+  }, [rebalances]);
+
+  const getHoldingEntryDate = (h) =>
+    normalizePeriodDate(h?.entry_date || latestEntryByTicker[h?.ticker]);
+
+  // Cohortes por periodo de apertura para posiciones activas
+  const { activePeriodCohorts, latestActivePeriodKey } = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(holdings) ? holdings : []).forEach((h) => {
+      const entryDate = normalizePeriodDate(h?.entry_date || latestEntryByTicker[h?.ticker]);
+      const key = getPeriodMonthKey(entryDate);
+      if (!key) return;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (entryDate && entryDate > existing.date) existing.date = entryDate;
+      } else {
+        map.set(key, {
+          key,
+          date: entryDate,
+          label: formatPeriodShortLabel(entryDate),
+          count: 1,
+        });
+      }
+    });
+    const list = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+    const latestKey = list.length > 0 ? list[list.length - 1].key : "";
+    return {
+      activePeriodCohorts: list.map((c) => ({ ...c, isNewest: c.key === latestKey && list.length > 1 })),
+      latestActivePeriodKey: latestKey,
+    };
+  }, [holdings, latestEntryByTicker]);
+
+  // Cohortes por periodo de apertura para posiciones cerradas
+  const closedPeriodCohorts = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(closedHoldings) ? closedHoldings : []).forEach((c) => {
+      const entryDate = normalizePeriodDate(c?.entry_date);
+      const key = getPeriodMonthKey(entryDate);
+      if (!key) return;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (entryDate && entryDate > existing.date) existing.date = entryDate;
+      } else {
+        map.set(key, {
+          key,
+          date: entryDate,
+          label: formatPeriodShortLabel(entryDate),
+          count: 1,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [closedHoldings]);
+
   const displayedHoldings = useMemo(() => {
-    if (!todaySortDir || !Array.isArray(holdings)) return holdings;
-    return [...holdings].sort((a, b) => {
+    if (!Array.isArray(holdings)) return [];
+    let list = holdings;
+    if (selectedPeriodFilter) {
+      list = list.filter((h) => {
+        const entryDate = normalizePeriodDate(h?.entry_date || latestEntryByTicker[h?.ticker]);
+        return getPeriodMonthKey(entryDate) === selectedPeriodFilter;
+      });
+    }
+    if (!todaySortDir) return list;
+    return [...list].sort((a, b) => {
       const aSelected = a.selected !== false ? 1 : 0;
       const bSelected = b.selected !== false ? 1 : 0;
       if (aSelected !== bSelected) return bSelected - aSelected;
@@ -52,7 +135,15 @@ export default function HoldingsTable({
       const usdB = Number(b.change_usd_1d ?? 0) * Number(b.shares || 1);
       return todaySortDir === "asc" ? usdA - usdB : usdB - usdA;
     });
-  }, [holdings, todaySortDir]);
+  }, [holdings, todaySortDir, selectedPeriodFilter, latestEntryByTicker]);
+
+  const displayedClosedHoldings = useMemo(() => {
+    if (!Array.isArray(closedHoldings)) return [];
+    if (!selectedPeriodFilter) return closedHoldings;
+    return closedHoldings.filter(
+      (c) => getPeriodMonthKey(normalizePeriodDate(c?.entry_date)) === selectedPeriodFilter
+    );
+  }, [closedHoldings, selectedPeriodFilter]);
 
   // Alerts State
   const [alerts, setAlerts] = useState([]);
@@ -138,6 +229,187 @@ export default function HoldingsTable({
   );
   const activeReturn = Number(summary.active_return ?? 0);
   const totalStratPnl = Number(summary.total_strategy_pnl ?? activeReturn + totalRealized);
+
+  // Pill reutilizable de periodo de apertura/cierre con contraste dual (Light & Dark)
+  const renderPeriodBadge = (rawDate, { isNewest = false, fullDate = false, prefix = "" } = {}) => {
+    const normDate = normalizePeriodDate(rawDate);
+    if (!normDate) return null;
+    const pStyle = getPeriodStyle(normDate, isLight);
+    const shortLabel = formatPeriodShortLabel(normDate);
+    const displayText = fullDate ? normDate : shortLabel;
+    const tooltipText = prefix
+      ? `${prefix}: ${normDate} (${shortLabel})`
+      : `Periodo ${shortLabel} (${normDate})`;
+
+    return (
+      <span
+        title={tooltipText}
+        className={fullDate ? "mono" : undefined}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "4px",
+          padding: fullDate ? "2px 7px" : "1px 6px",
+          borderRadius: "6px",
+          fontSize: fullDate ? "0.73rem" : "0.64rem",
+          fontWeight: 700,
+          lineHeight: 1.35,
+          whiteSpace: "nowrap",
+          background: pStyle.bg,
+          color: pStyle.text,
+          border: `1px solid ${pStyle.border}`,
+          letterSpacing: fullDate ? "0" : "0.01em",
+        }}
+      >
+        <span
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            background: pStyle.accent,
+            flexShrink: 0,
+          }}
+        />
+        <span>{displayText}</span>
+        {isNewest && (
+          <span
+            style={{
+              fontSize: "0.56rem",
+              fontWeight: 800,
+              padding: "0 4px",
+              borderRadius: "4px",
+              background: pStyle.accent,
+              color: "#ffffff",
+              letterSpacing: "0.03em",
+            }}
+          >
+            NUEVA
+          </span>
+        )}
+      </span>
+    );
+  };
+
+  // Barra interactiva de leyenda y filtro por periodo de apertura
+  const renderPeriodLegendBar = (cohorts, totalCount) => {
+    if (!Array.isArray(cohorts) || cohorts.length === 0) return null;
+    const allActive = selectedPeriodFilter === null;
+
+    return (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "6px",
+          marginBottom: "12px",
+          padding: "7px 10px",
+          borderRadius: "10px",
+          background: isLight ? "rgba(15, 23, 42, 0.025)" : "rgba(255, 255, 255, 0.025)",
+          border: `1px solid ${isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.07)"}`,
+        }}
+      >
+        <span
+          style={{
+            fontSize: "0.7rem",
+            fontWeight: 700,
+            color: "var(--text-muted)",
+            marginRight: "2px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          🎨 Apertura:
+        </span>
+
+        <button
+          type="button"
+          onClick={() => setSelectedPeriodFilter(null)}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+            padding: "2px 8px",
+            borderRadius: "999px",
+            fontSize: "0.7rem",
+            fontWeight: 700,
+            cursor: "pointer",
+            transition: "all 0.15s ease",
+            border: allActive
+              ? "1px solid var(--accent-primary)"
+              : `1px solid ${isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.12)"}`,
+            background: allActive
+              ? isLight
+                ? "rgba(2, 132, 199, 0.12)"
+                : "rgba(0, 229, 255, 0.14)"
+              : "transparent",
+            color: allActive ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+          title="Mostrar posiciones de todos los periodos"
+        >
+          <span>Todos</span>
+          <span style={{ opacity: 0.75, fontSize: "0.66rem" }}>({totalCount})</span>
+        </button>
+
+        {cohorts.map((cohort) => {
+          const pStyle = getPeriodStyle(cohort.date || cohort.key, isLight);
+          const isActive = selectedPeriodFilter === cohort.key;
+
+          return (
+            <button
+              key={cohort.key}
+              type="button"
+              onClick={() =>
+                setSelectedPeriodFilter((prev) => (prev === cohort.key ? null : cohort.key))
+              }
+              title={`Filtrar abiertas en ${cohort.label} (${cohort.date})`}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                padding: "2px 8px",
+                borderRadius: "999px",
+                fontSize: "0.7rem",
+                fontWeight: 700,
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+                border: isActive ? `1.5px solid ${pStyle.accent}` : `1px solid ${pStyle.border}`,
+                background: isActive ? pStyle.bg : isLight ? "#ffffff" : "rgba(15, 23, 42, 0.35)",
+                color: pStyle.text,
+                boxShadow: isActive ? `0 0 0 2px ${pStyle.bg}` : "none",
+                opacity: selectedPeriodFilter && !isActive ? 0.58 : 1,
+              }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: "50%",
+                  background: pStyle.accent,
+                  flexShrink: 0,
+                }}
+              />
+              <span>{cohort.label}</span>
+              {cohort.isNewest && (
+                <span
+                  style={{
+                    fontSize: "0.56rem",
+                    fontWeight: 800,
+                    padding: "0 4px",
+                    borderRadius: "4px",
+                    background: pStyle.accent,
+                    color: "#ffffff",
+                  }}
+                >
+                  NUEVA
+                </span>
+              )}
+              <span style={{ opacity: 0.78, fontSize: "0.66rem" }}>({cohort.count})</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
@@ -394,13 +666,21 @@ export default function HoldingsTable({
 
       {/* ── CONDITIONAL RENDER: POSICIONES ACTIVAS VS CERRADAS ── */}
       {currentTab === "active" ? (
-        mobileViewMode === "card" ? (
+        <div style={{ display: "flex", flexDirection: "column", width: "100%", minWidth: 0 }}>
+          {renderPeriodLegendBar(activePeriodCohorts, holdings.length)}
+          {mobileViewMode === "card" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
           {displayedHoldings.map((h) => {
             const isSelected = h.selected !== false;
             const returnPct = h.return_pct ?? 0;
             const returnUsd = h.return_usd ?? (h.current_price - h.start_price) * (h.shares || 0);
             const isGain = (unit === "pct" ? returnPct : returnUsd) >= 0;
+            const entryDate = getHoldingEntryDate(h);
+            const periodKey = getPeriodMonthKey(entryDate);
+            const pStyle = entryDate ? getPeriodStyle(entryDate, isLight) : null;
+            const isNewestCohort = Boolean(
+              periodKey && latestActivePeriodKey && activePeriodCohorts.length > 1 && periodKey === latestActivePeriodKey
+            );
 
             return (
               <div
@@ -408,9 +688,13 @@ export default function HoldingsTable({
                 onClick={() => onToggleTicker && onToggleTicker(h.ticker)}
                 style={{
                   padding: "12px 14px",
-                  background: isSelected ? "var(--bg-surface)" : "rgba(255, 255, 255, 0.02)",
-                  border: `1px solid ${isSelected ? "var(--border)" : "rgba(255, 255, 255, 0.05)"}`,
-                  borderLeft: `4px solid ${isSelected ? (isGain ? "var(--gain)" : "var(--loss)") : "var(--neutral)"}`,
+                  background: isSelected ? "var(--bg-surface)" : (isLight ? "rgba(15, 23, 42, 0.02)" : "rgba(255, 255, 255, 0.02)"),
+                  border: `1px solid ${isSelected ? "var(--border)" : (isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.05)")}`,
+                  borderLeft: `4px solid ${
+                    isSelected
+                      ? (pStyle ? pStyle.accent : (isGain ? "var(--gain)" : "var(--loss)"))
+                      : "var(--neutral)"
+                  }`,
                   borderRadius: "var(--radius-md)",
                   display: "flex",
                   flexDirection: "column",
@@ -426,8 +710,13 @@ export default function HoldingsTable({
                       <strong style={{ fontSize: "1rem", color: isSelected ? "var(--accent-primary)" : "var(--text-muted)" }}>
                         {h.ticker}
                       </strong>
+                      {entryDate &&
+                        renderPeriodBadge(entryDate, {
+                          isNewest: isNewestCohort,
+                          prefix: "Abierta en rebalanceo",
+                        })}
                       {h.exchange && (
-                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: "rgba(255,255,255,0.05)", padding: "1px 5px", borderRadius: 4 }}>
+                        <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.05)", padding: "1px 5px", borderRadius: 4 }}>
                           {h.exchange}
                         </span>
                       )}
@@ -734,6 +1023,15 @@ export default function HoldingsTable({
               const returnPct = h.return_pct ?? 0;
               const returnUsd = h.return_usd ?? (h.current_price - h.start_price) * (h.shares || 0);
               const isGain = (unit === "pct" ? returnPct : returnUsd) >= 0;
+              const entryDate = getHoldingEntryDate(h);
+              const periodKey = getPeriodMonthKey(entryDate);
+              const pStyle = entryDate ? getPeriodStyle(entryDate, isLight) : null;
+              const isNewestCohort = Boolean(
+                periodKey && latestActivePeriodKey && activePeriodCohorts.length > 1 && periodKey === latestActivePeriodKey
+              );
+              const baseRowBg = isSelected
+                ? (pStyle ? pStyle.rowTint : "transparent")
+                : (isLight ? "rgba(15, 23, 42, 0.02)" : "rgba(255,255,255,0.01)");
               return (
                 <tr
                   key={h.ticker}
@@ -743,18 +1041,22 @@ export default function HoldingsTable({
                     animation: `fadeUp 0.3s ${i * 25}ms both`,
                     cursor: "pointer",
                     opacity: isSelected ? 1 : 0.45,
-                    background: isSelected ? "transparent" : "rgba(255,255,255,0.01)",
+                    background: baseRowBg,
                   }}
                   onClick={() => onToggleTicker && onToggleTicker(h.ticker)}
                   onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-card-hover)")}
-                  onMouseLeave={(e) =>
-                    (e.currentTarget.style.background = isSelected
-                      ? "transparent"
-                      : "rgba(255,255,255,0.01)")
-                  }
+                  onMouseLeave={(e) => (e.currentTarget.style.background = baseRowBg)}
                 >
                   {/* Simulation Checkbox Toggle */}
-                  <td style={{ padding: "10px 12px" }}>
+                  <td
+                    style={{
+                      padding: "10px 12px",
+                      borderLeft:
+                        isSelected && pStyle
+                          ? `3px solid ${pStyle.accent}`
+                          : "3px solid transparent",
+                    }}
+                  >
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <input
                         type="checkbox"
@@ -780,9 +1082,9 @@ export default function HoldingsTable({
                   </td>
 
                   {/* Ticker + Company Name */}
-                  <td style={{ padding: "10px 12px", width: "230px", minWidth: "210px", maxWidth: "250px" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "2px", width: "100%" }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px", flexWrap: "wrap" }}>
+                  <td style={{ padding: "10px 12px", width: "240px", minWidth: "220px", maxWidth: "265px" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "3px", width: "100%" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "6px", flexWrap: "wrap" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flexShrink: 0 }}>
                           <span
                             style={{
@@ -799,7 +1101,7 @@ export default function HoldingsTable({
                               style={{
                                 fontSize: "0.65rem",
                                 color: "var(--text-muted)",
-                                background: "rgba(255,255,255,0.05)",
+                                background: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.05)",
                                 padding: "1px 6px",
                                 borderRadius: "4px",
                                 whiteSpace: "nowrap",
@@ -809,22 +1111,30 @@ export default function HoldingsTable({
                             </span>
                           )}
                         </div>
-                        <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center" }}>
+                        <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: "4px" }}>
                           <MarketScheduleBadge ticker={h.ticker} exchange={h.exchange} size="xs" />
                         </div>
                       </div>
-                      <span
-                        style={{
-                          fontSize: "0.75rem",
-                          color: "var(--text-muted)",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          maxWidth: "200px",
-                        }}
-                      >
-                        {h.name || h.ticker}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                        {entryDate &&
+                          renderPeriodBadge(entryDate, {
+                            isNewest: isNewestCohort,
+                            prefix: "Abierta en rebalanceo",
+                          })}
+                        <span
+                          style={{
+                            fontSize: "0.74rem",
+                            color: "var(--text-muted)",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            minWidth: 0,
+                          }}
+                          title={h.name || h.ticker}
+                        >
+                          {h.name || h.ticker}
+                        </span>
+                      </div>
                     </div>
                   </td>
 
@@ -1175,7 +1485,8 @@ export default function HoldingsTable({
           </tbody>
         </table>
       </div>
-    )
+          )}
+        </div>
   ) : (
     /* ── SECCIÓN DE POSICIONES CERRADAS / REALIZADAS ── */
         <div style={{ display: "flex", flexDirection: "column", width: "100%" }}>
@@ -1252,7 +1563,7 @@ export default function HoldingsTable({
                 padding: "36px 16px",
                 color: "var(--text-muted)",
                 fontSize: "0.85rem",
-                background: "rgba(255, 255, 255, 0.02)",
+                background: isLight ? "rgba(15, 23, 42, 0.02)" : "rgba(255, 255, 255, 0.02)",
                 borderRadius: "8px",
                 border: "1px dashed var(--border)",
               }}
@@ -1263,13 +1574,17 @@ export default function HoldingsTable({
                 Cuando rebalanceas y sustituyes una acción, su rentabilidad de venta queda aquí registrada acumulativamente.
               </span>
             </div>
-          ) : mobileViewMode === "card" ? (
+          ) : (
+            <>
+              {renderPeriodLegendBar(closedPeriodCohorts, closedHoldings.length)}
+              {mobileViewMode === "card" ? (
             /* Vista de Tarjetas Táctiles para Cerradas */
             <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
-              {closedHoldings.map((c, idx) => {
+              {displayedClosedHoldings.map((c, idx) => {
                 const pnl = Number(c.realized_pnl || 0);
                 const retPct = Number(c.realized_return_pct || 0);
                 const isGain = pnl >= 0;
+                const entryStyle = c.entry_date ? getPeriodStyle(c.entry_date, isLight) : null;
 
                 return (
                   <div
@@ -1278,7 +1593,7 @@ export default function HoldingsTable({
                       padding: "12px 14px",
                       background: "var(--bg-surface)",
                       border: "1px solid var(--border)",
-                      borderLeft: `4px solid ${isGain ? "var(--gain)" : "var(--loss)"}`,
+                      borderLeft: `4px solid ${entryStyle ? entryStyle.accent : (isGain ? "var(--gain)" : "var(--loss)")}`,
                       borderRadius: "var(--radius-md)",
                       display: "flex",
                       flexDirection: "column",
@@ -1287,12 +1602,14 @@ export default function HoldingsTable({
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                       <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           <strong style={{ fontSize: "1rem", color: "var(--text-primary)" }}>
                             {c.ticker}
                           </strong>
+                          {c.entry_date &&
+                            renderPeriodBadge(c.entry_date, { prefix: "Abierta en periodo" })}
                           {c.exchange && (
-                            <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: "rgba(255,255,255,0.05)", padding: "1px 5px", borderRadius: 4 }}>
+                            <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.05)", padding: "1px 5px", borderRadius: 4 }}>
                               {c.exchange}
                             </span>
                           )}
@@ -1327,20 +1644,26 @@ export default function HoldingsTable({
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
                       <div>
-                        <div style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Compra ({c.entry_date})</div>
+                        <div style={{ fontSize: "0.65rem", color: "var(--text-muted)", marginBottom: 3 }}>Compra</div>
+                        <div style={{ marginBottom: 3 }}>
+                          {c.entry_date ? renderPeriodBadge(c.entry_date, { fullDate: true, prefix: "Apertura" }) : "—"}
+                        </div>
                         <div className="mono" style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--text-secondary)" }}>
                           ${Number(c.entry_price || 0).toFixed(2)}
                         </div>
                       </div>
                       <div>
-                        <div style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Venta ({c.exit_date})</div>
+                        <div style={{ fontSize: "0.65rem", color: "var(--text-muted)", marginBottom: 3 }}>Venta</div>
+                        <div style={{ marginBottom: 3 }}>
+                          {c.exit_date ? renderPeriodBadge(c.exit_date, { fullDate: true, prefix: "Cierre" }) : "—"}
+                        </div>
                         <div className="mono" style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--text-primary)" }}>
                           ${Number(c.exit_price || 0).toFixed(2)}
                         </div>
                       </div>
                       <div style={{ textAlign: "right" }}>
                         <div style={{ fontSize: "0.65rem", color: "var(--text-muted)" }}>Días en Cartera</div>
-                        <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 600, color: "#38bdf8" }}>
+                        <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 600, color: isLight ? "#0284c7" : "#38bdf8" }}>
                           {c.holding_days}d
                         </span>
                       </div>
@@ -1373,7 +1696,7 @@ export default function HoldingsTable({
               <table 
                 style={{ 
                   width: "100%", 
-                  minWidth: "820px", 
+                  minWidth: "860px", 
                   borderCollapse: "collapse", 
                   fontSize: "0.8125rem",
                   userSelect: "none",
@@ -1404,7 +1727,7 @@ export default function HoldingsTable({
                           textTransform: "uppercase",
                           letterSpacing: "0.04em",
                           whiteSpace: "nowrap",
-                          ...(h.startsWith("Empresa") ? { width: "230px", minWidth: "210px", maxWidth: "250px" } : {}),
+                          ...(h.startsWith("Empresa") ? { width: "240px", minWidth: "220px", maxWidth: "265px" } : {}),
                         }}
                       >
                         {h}
@@ -1430,10 +1753,14 @@ export default function HoldingsTable({
                   </tr>
                 </thead>
                 <tbody>
-                  {closedHoldings.map((c, i) => {
+                  {displayedClosedHoldings.map((c, i) => {
                     const pnl = Number(c.realized_pnl || 0);
                     const retPct = Number(c.realized_return_pct || 0);
                     const isGain = pnl >= 0;
+                    const entryStyle = c.entry_date ? getPeriodStyle(c.entry_date, isLight) : null;
+                    const baseRowBg = entryStyle
+                      ? entryStyle.rowTint
+                      : (isLight ? "rgba(15, 23, 42, 0.015)" : "rgba(255,255,255,0.01)");
 
                     return (
                       <tr
@@ -1442,34 +1769,56 @@ export default function HoldingsTable({
                           borderBottom: "1px solid var(--border)",
                           transition: "all var(--duration) var(--ease)",
                           animation: `fadeUp 0.3s ${i * 25}ms both`,
-                          background: "rgba(255,255,255,0.01)",
+                          background: baseRowBg,
                         }}
                         onMouseEnter={(e) => (e.currentTarget.style.background = "var(--bg-card-hover)")}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.01)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = baseRowBg)}
                       >
                         {/* Ticker & Name */}
-                        <td style={{ padding: "10px 12px", width: "230px", minWidth: "210px", maxWidth: "250px" }}>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "2px", width: "100%" }}>
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
+                        <td
+                          style={{
+                            padding: "10px 12px",
+                            width: "240px",
+                            minWidth: "220px",
+                            maxWidth: "265px",
+                            borderLeft: entryStyle ? `3px solid ${entryStyle.accent}` : "3px solid transparent",
+                          }}
+                        >
+                          <div style={{ display: "flex", flexDirection: "column", gap: "3px", width: "100%" }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "6px" }}>
                               <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flexShrink: 1 }}>
                                 <span style={{ fontWeight: 700, color: "var(--text-primary)", fontSize: "0.875rem", whiteSpace: "nowrap" }}>
                                   {c.ticker}
                                 </span>
                                 {c.exchange && (
-                                  <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: "rgba(255,255,255,0.05)", padding: "1px 6px", borderRadius: "4px", whiteSpace: "nowrap" }}>
+                                  <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", background: isLight ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.05)", padding: "1px 6px", borderRadius: "4px", whiteSpace: "nowrap" }}>
                                     {c.exchange}
                                   </span>
                                 )}
                               </div>
-                              <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center" }}>
+                              <div style={{ marginLeft: "auto", flexShrink: 0, display: "flex", alignItems: "center", gap: "4px" }}>
                                 <span style={{ fontSize: "0.65rem", fontWeight: 700, color: "#10b981", background: "rgba(16, 185, 129, 0.12)", padding: "1px 6px", borderRadius: 4, whiteSpace: "nowrap" }}>
                                   Vendida
                                 </span>
                               </div>
                             </div>
-                            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "200px" }}>
-                              {c.name || c.ticker}
-                            </span>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                              {c.entry_date &&
+                                renderPeriodBadge(c.entry_date, { prefix: "Abierta en periodo" })}
+                              <span
+                                style={{
+                                  fontSize: "0.74rem",
+                                  color: "var(--text-muted)",
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  minWidth: 0,
+                                }}
+                                title={c.name || c.ticker}
+                              >
+                                {c.name || c.ticker}
+                              </span>
+                            </div>
                           </div>
                         </td>
 
@@ -1493,9 +1842,11 @@ export default function HoldingsTable({
 
                         {/* Entry Date */}
                         <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                          <span className="mono" style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
-                            {c.entry_date}
-                          </span>
+                          {c.entry_date ? (
+                            renderPeriodBadge(c.entry_date, { fullDate: true, prefix: "Apertura" })
+                          ) : (
+                            <span className="mono" style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>—</span>
+                          )}
                         </td>
 
                         {/* Entry Price */}
@@ -1507,9 +1858,11 @@ export default function HoldingsTable({
 
                         {/* Exit Date */}
                         <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                          <span className="mono" style={{ color: "#38bdf8", fontSize: "0.78rem", fontWeight: 600 }}>
-                            {c.exit_date}
-                          </span>
+                          {c.exit_date ? (
+                            renderPeriodBadge(c.exit_date, { fullDate: true, prefix: "Cierre" })
+                          ) : (
+                            <span className="mono" style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>—</span>
+                          )}
                         </td>
 
                         {/* Exit Price */}
@@ -1555,6 +1908,8 @@ export default function HoldingsTable({
                 </tbody>
               </table>
             </div>
+          )}
+            </>
           )}
         </div>
       )}

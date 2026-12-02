@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { createRebalance, deleteRebalance, fetchRebalances, searchTicker, toggleRebalanceActiveApi } from "../api/client";
 import { usePortfolioStore } from "../store/portfolioStore";
 import { toastConfirm } from "../utils/toastAlerts";
 import { DynamicDatePicker } from "./Common";
 import { useTheme } from "../context/ThemeContext";
+import {
+  buildRebalanceTickerOrigins,
+  formatPeriodShortLabel,
+  getPeriodStyle,
+  normalizePeriodDate,
+} from "../utils/rebalancePeriodColors";
 
 export default function RebalanceManager({ onRefresh }) {
   const { theme } = useTheme();
@@ -218,6 +224,11 @@ export default function RebalanceManager({ onRefresh }) {
   const [editNewTicker, setEditNewTicker] = useState("");
   const [editNewSub, setEditNewSub] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const { perRebalance: tickerOriginsByDate } = useMemo(
+    () => buildRebalanceTickerOrigins(rebalances),
+    [rebalances]
+  );
 
   const handleOpenEdit = (r) => {
     setEditingReb(r);
@@ -451,14 +462,19 @@ export default function RebalanceManager({ onRefresh }) {
                 const isLatest = idx === rebalances.length - 1;
                 const isAct = r.isActive ?? r.is_active ?? true;
                 const subs = r.substitutes || {};
+                const rebKey = normalizePeriodDate(r.date || r.rebalance_date);
+                const pStyle = getPeriodStyle(rebKey, isLight);
+                const originsMap = tickerOriginsByDate[rebKey] || {};
+                const newCount = (r.tickers || []).filter((t) => originsMap[t]?.isNew).length;
                 return (
                   <div
                     key={r.date}
                     style={{
-                      background: isLatest ? "rgba(0, 229, 255, 0.05)" : "var(--bg-surface)",
+                      background: isLatest ? pStyle.bg : isLight ? "#ffffff" : "var(--bg-surface)",
                       padding: "12px 14px",
                       borderRadius: "var(--radius-sm)",
-                      border: `1px solid ${isLatest ? "rgba(0, 229, 255, 0.3)" : "var(--border)"}`,
+                      border: `1px solid ${isLatest ? pStyle.border : "var(--border)"}`,
+                      borderLeft: `4px solid ${pStyle.accent}`,
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
@@ -469,15 +485,39 @@ export default function RebalanceManager({ onRefresh }) {
                   >
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: "50%",
+                            background: pStyle.accent,
+                            display: "inline-block",
+                            flexShrink: 0,
+                          }}
+                        />
                         <strong
                           className="mono"
                           style={{
-                            color: isLatest ? "var(--accent-primary)" : "var(--text-primary)",
+                            color: pStyle.text,
                             fontSize: "0.85rem",
                           }}
                         >
                           {r.date}
                         </strong>
+                        <span
+                          style={{
+                            fontSize: "0.64rem",
+                            padding: "1px 6px",
+                            borderRadius: 4,
+                            background: pStyle.bg,
+                            border: `1px solid ${pStyle.border}`,
+                            color: pStyle.text,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {formatPeriodShortLabel(rebKey)}
+                          {idx > 0 && newCount > 0 ? ` · +${newCount} nuevas` : idx === 0 ? " · Inicial" : ""}
+                        </span>
                         {isLatest && (
                           <span
                             style={{
@@ -533,18 +573,33 @@ export default function RebalanceManager({ onRefresh }) {
                       >
                         {r.tickers.map((t) => {
                           const sub = subs[t];
+                          const origin = originsMap[t];
+                          const isNewHere = Boolean(origin?.isNew);
+                          const originDate = origin?.entryDate || rebKey;
+                          const originStyle = getPeriodStyle(originDate, isLight);
+                          const pillBg = sub
+                            ? isLight ? "rgba(245, 158, 11, 0.12)" : "rgba(245, 158, 11, 0.18)"
+                            : isNewHere
+                            ? pStyle.bg
+                            : isLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)";
+                          const pillBorder = sub
+                            ? "1px solid rgba(245, 158, 11, 0.4)"
+                            : isNewHere
+                            ? `1px solid ${pStyle.border}`
+                            : `1px solid ${isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)"}`;
+                          const pillColor = sub
+                            ? (isLight ? "#b45309" : "#fbbf24")
+                            : isNewHere
+                            ? pStyle.text
+                            : "var(--text-primary)";
                           return (
                             <span
                               key={t}
                               className="mono"
                               style={{
-                                background: sub
-                                  ? isLight ? "rgba(245, 158, 11, 0.12)" : "rgba(245, 158, 11, 0.18)"
-                                  : isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.06)",
-                                border: sub
-                                  ? "1px solid rgba(245, 158, 11, 0.4)"
-                                  : "none",
-                                color: sub ? (isLight ? "#b45309" : "#fbbf24") : "inherit",
+                                background: pillBg,
+                                border: pillBorder,
+                                color: pillColor,
                                 padding: "2px 6px",
                                 borderRadius: 4,
                                 fontSize: "0.7rem",
@@ -552,9 +607,30 @@ export default function RebalanceManager({ onRefresh }) {
                                 alignItems: "center",
                                 gap: 4,
                               }}
-                              title={sub ? `Acción sustituta de ${sub}` : undefined}
+                              title={
+                                sub
+                                  ? `Acción sustituta de ${sub} · Abierta en ${originDate}`
+                                  : isNewHere
+                                  ? `Nueva en este período (${rebKey})`
+                                  : `Abierta desde ${originDate} (${formatPeriodShortLabel(originDate)})`
+                              }
                             >
+                              <span
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: "50%",
+                                  background: originStyle.accent,
+                                  display: "inline-block",
+                                  flexShrink: 0,
+                                }}
+                              />
                               <strong>{t}</strong>
+                              {isNewHere && idx > 0 && !sub && (
+                                <span style={{ fontSize: "0.58rem", fontWeight: 800, opacity: 0.9 }}>
+                                  NEW
+                                </span>
+                              )}
                               {sub && (
                                 <span style={{ fontSize: "0.62rem", color: isLight ? "#92400e" : "#fef08a", fontWeight: 700 }}>
                                   🔄 {sub}

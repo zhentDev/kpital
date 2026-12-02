@@ -3161,6 +3161,7 @@ export default function App() {
                       <HoldingsTable
                         holdings={navData.holdings || []}
                         closedHoldings={navData.closed_holdings || []}
+                        rebalances={navData.rebalances || strategyRebalances?.[mode] || []}
                         summary={navData.summary || {}}
                         investment={investment}
                         numSlots={numSlots}
