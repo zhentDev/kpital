@@ -274,7 +274,7 @@ export default function CashFlowSankey({
       (d) =>
         d.amount > 0 ||
         d.isDynamicHormiga ||
-        d.isDynamicLoan ||
+        (d.isDynamicLoan && (totalLoansPending > 0 || totalLoansGross > 0)) ||
         (d.isDynamicDebtPaid && (totalLoansRepaid > 0 || totalLoansGross > 0))
     );
 
@@ -1706,7 +1706,7 @@ export default function CashFlowSankey({
                           ? `${formatAmount(node.pendingLoanAmount || 0, currency)} por cobrar`
                           : node.col === 3 && node.isHormigaNode && (node.budgetedAmount || 0) === 0
                           ? `${formatAmount(node.spent || 0, currency)} (Variable)`
-                          : node.col === 3 && node.isActive && !node.isPaid
+                          : node.col === 3 && node.isActive && (!node.isPaid || (node.spent || 0) > (node.amount || 0))
                           ? `${formatAmount(node.spent, currency)} / ${formatAmount(node.amount, currency)}`
                           : formatAmount(node.amount, currency)}
                         {node.pct && node.col !== 3 ? ` (${node.pct}%)` : ""}
@@ -1797,7 +1797,15 @@ export default function CashFlowSankey({
                 </div>
               )}
               <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 4 }}>
-                Disponible Restante: <strong style={{ color: hoveredItem.remaining > 0 ? "#10b981" : "#f43f5e" }}>{formatAmount(hoveredItem.remaining, currency)}</strong>
+                {hoveredItem.pillarType === "wealth" && (hoveredItem.spent || 0) > (hoveredItem.amount || 0) ? (
+                  <>
+                    🚀 Extra Invertido: <strong style={{ color: "#10b981" }}>+{formatAmount((hoveredItem.spent || 0) - (hoveredItem.amount || 0), currency)}</strong>
+                  </>
+                ) : (
+                  <>
+                    Disponible Restante: <strong style={{ color: hoveredItem.remaining >= 0 ? "#10b981" : "#f43f5e" }}>{formatAmount(hoveredItem.remaining, currency)}</strong>
+                  </>
+                )}
               </div>
               <div style={{ fontSize: "0.76rem", color: hoveredItem.statusColor || "#10b981", fontWeight: 700, marginTop: 4 }}>
                 Estado: {hoveredItem.statusLabel}

@@ -82,6 +82,28 @@ export default function RealCashLiquidityCard({
     })
     .reduce((acc, tx) => acc + (Number(tx.amount) || 0), 0);
 
+  const livingExpensesFromPayroll = (expensesLog || [])
+    .filter((tx) => {
+      if (tx.type === "credit" || tx.budgetItemType === "income") return false;
+      if (tx.budgetItemType === "wealth" || String(tx.budgetItemId || "").startsWith("wealth_")) return false;
+      if (
+        tx.isCreditCardPayoff ||
+        Boolean(tx.creditCardPaymentId) ||
+        (tx.cardId && tx.id && String(tx.id).includes("_split_"))
+      ) {
+        return false;
+      }
+      const srcType = tx.paymentSource?.type;
+      const targetId = tx.paymentSource?.targetId;
+      const targetName = (tx.paymentSource?.targetName || "").toLowerCase();
+      if (targetId && targetId !== "acc_nu_debito" && (targetId.startsWith("acc_rappi") || targetId.startsWith("cc_"))) {
+        return false;
+      }
+      if (srcType === "credit_card" || targetName.includes("rappi")) return false;
+      return srcType === "payroll" || srcType === "debit" || targetId === "acc_nu_debito" || (!srcType && tx.budgetItemType === "needs");
+    })
+    .reduce((acc, tx) => acc + (Number(tx.amount) || 0), 0);
+
   const executedCardPaymentsFromPayroll = (creditCardPayments || [])
     .filter((p) => {
       const srcType = p.paymentSource?.type || p.sourceType;
@@ -252,14 +274,14 @@ export default function RealCashLiquidityCard({
       daysUntilPayDay = Math.max(1, payDay - currentDay);
     }
 
-    // Ritmo de gasto real diario de nómina (Burn rate)
-    const dailyBurnRate = executedExpensesFromPayroll > 0 ? executedExpensesFromPayroll / daysElapsed : 0;
+    // Ritmo de gasto real diario de nómina (Burn rate excluyendo aportes de inversión/patrimonio)
+    const dailyBurnRate = livingExpensesFromPayroll > 0 ? livingExpensesFromPayroll / daysElapsed : 0;
     const projectedRemainingSpend = dailyBurnRate * daysUntilPayDay;
     const projectedBalanceAtPayDay = realCashInPayroll - projectedRemainingSpend;
 
     // Runway Total de Emergencia (Nómina + Cajitas de Rendimiento) en meses de vida
     const totalLiquidReserves = realCashInPayroll + totalLiquidSavings;
-    const monthlyBurnRate = dailyBurnRate > 0 ? dailyBurnRate * 30 : (executedExpensesFromPayroll || 1);
+    const monthlyBurnRate = dailyBurnRate > 0 ? dailyBurnRate * 30 : (livingExpensesFromPayroll || 1);
     const totalRunwayMonths = monthlyBurnRate > 0 ? (totalLiquidReserves / monthlyBurnRate).toFixed(1) : "99+";
     const daysOfCashLeft = dailyBurnRate > 0 ? Math.floor(realCashInPayroll / dailyBurnRate) : 999;
     const isDeficitRisk = projectedBalanceAtPayDay < 0;
@@ -274,7 +296,7 @@ export default function RealCashLiquidityCard({
       totalRunwayMonths,
       isDeficitRisk,
     };
-  }, [payrollAccount, executedExpensesFromPayroll, realCashInPayroll, totalLiquidSavings]);
+  }, [payrollAccount, livingExpensesFromPayroll, realCashInPayroll, totalLiquidSavings]);
 
   return (
     <div className="cashflow-liquidity-card">
