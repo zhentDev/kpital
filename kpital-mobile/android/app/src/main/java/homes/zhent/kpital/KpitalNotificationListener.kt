@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -20,6 +21,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import core.Core
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * KpitalNotificationListener:
@@ -49,6 +55,64 @@ class KpitalNotificationListener : NotificationListenerService() {
         private var connectionChangeListener: ((Boolean) -> Unit)? = null
 
         private val mainHandler = Handler(Looper.getMainLooper())
+
+        // Contadores de diagnóstico en vivo para detectar fallos de enlace o filtrado en Android
+        private val onCreateCount = AtomicInteger(0)
+        private val onBindCount = AtomicInteger(0)
+        private val onConnectedCount = AtomicInteger(0)
+        private val totalPostedSeen = AtomicInteger(0)
+        private val totalRemovedSeen = AtomicInteger(0)
+        private val recentDiagLogs = CopyOnWriteArrayList<String>()
+        private val diagTimeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+        private fun recordDiag(message: String) {
+            try {
+                val entry = "${diagTimeFormat.format(Date())} $message"
+                recentDiagLogs.add(0, entry)
+                while (recentDiagLogs.size > 6) {
+                    recentDiagLogs.removeAt(recentDiagLogs.size - 1)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        fun getDiagnosticsText(context: Context): String {
+            val appCtx = context.applicationContext
+            val component = ComponentName(appCtx, KpitalNotificationListener::class.java)
+            val compState = try {
+                when (appCtx.packageManager.getComponentEnabledSetting(component)) {
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> "DEFAULT"
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> "ENABLED"
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> "DISABLED"
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER -> "DISABLED_USER"
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> "DISABLED_UNTIL_USED"
+                    else -> "UNKNOWN"
+                }
+            } catch (e: Exception) {
+                "ERR(${e.message})"
+            }
+            val notifGranted = isNotificationAccessGranted(appCtx)
+            val overlayGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Settings.canDrawOverlays(appCtx)
+            } else true
+            val postNotifGranted = if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
+            } else true
+            val appVer = try {
+                appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "?"
+            } catch (_: Exception) { "?" }
+
+            val sb = StringBuilder()
+            sb.append("App: v$appVer | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL}\n")
+            sb.append("Acceso Notif: ${if (notifGranted) "SÍ" else "NO"} | Overlay: ${if (overlayGranted) "SÍ" else "NO"} | PostNotif: ${if (postNotifGranted) "SÍ" else "NO"}\n")
+            sb.append("Enlace OS: ${if (isConnected) "CONECTADO" else "DESCONECTADO"} | Comp: $compState\n")
+            sb.append("Ciclo: create=${onCreateCount.get()} bind=${onBindCount.get()} conn=${onConnectedCount.get()} | Vistas: post=${totalPostedSeen.get()} del=${totalRemovedSeen.get()}")
+            if (recentDiagLogs.isNotEmpty()) {
+                sb.append("\nÚltimos eventos:\n")
+                sb.append(recentDiagLogs.joinToString("\n"))
+            }
+            return sb.toString()
+        }
 
         fun setOnConnectionChangeListener(listener: ((Boolean) -> Unit)?) {
             connectionChangeListener = listener
@@ -113,10 +177,11 @@ class KpitalNotificationListener : NotificationListenerService() {
                     ) {
                         pm.setComponentEnabledSetting(
                             component,
-                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
                             PackageManager.DONT_KILL_APP
                         )
-                        Log.i(TAG, "Componente KpitalNotificationListener restaurado de DISABLED a ENABLED")
+                        recordDiag("Comp restaurado a DEFAULT")
+                        Log.i(TAG, "Componente KpitalNotificationListener restaurado de DISABLED a DEFAULT")
                     }
                 } catch (pmErr: Exception) {
                     Log.w(TAG, "No se pudo verificar estado del componente: ${pmErr.message}")
@@ -298,6 +363,8 @@ class KpitalNotificationListener : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
+        onCreateCount.incrementAndGet()
+        recordDiag("onCreate()")
         createNotificationChannel()
         try {
             val prefs = getSharedPreferences("kpital_mobile_prefs", Context.MODE_PRIVATE)
@@ -309,6 +376,7 @@ class KpitalNotificationListener : NotificationListenerService() {
                 true
             )
         } catch (t: Throwable) {
+            recordDiag("Core.initConfig err: ${t.message}")
             Log.w(TAG, "No se pudo inicializar Go Core en onCreate del listener: ${t.message}")
         }
         try {
@@ -318,10 +386,18 @@ class KpitalNotificationListener : NotificationListenerService() {
         }
     }
 
+    override fun onBind(intent: Intent?): IBinder? {
+        onBindCount.incrementAndGet()
+        recordDiag("onBind()")
+        return super.onBind(intent)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
         activeInstance = this
+        onConnectedCount.incrementAndGet()
+        recordDiag("🟢 onListenerConnected()")
         Log.i(TAG, "🟢 KpitalNotificationListener conectado exitosamente a Android OS")
         notifyConnectionChanged(true)
         try {
@@ -338,6 +414,7 @@ class KpitalNotificationListener : NotificationListenerService() {
         if (activeInstance === this) {
             activeInstance = null
         }
+        recordDiag("🔴 onListenerDisconnected()")
         Log.w(TAG, "🔴 KpitalNotificationListener desconectado por Android OS")
         notifyConnectionChanged(false)
     }
@@ -379,11 +456,13 @@ class KpitalNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
+        totalPostedSeen.incrementAndGet()
         handleNotificationEvent(sbn, "POSTED")
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
+        totalRemovedSeen.incrementAndGet()
         // Procesar notificación cuando el usuario la desliza/borra de la barra de estado
         // Permite capturar transacciones bancarias durante pruebas o si llegaron antes de reconectar.
         // MovementHistoryManager evitará duplicados automáticamente si ya fue registrada o procesada.
@@ -469,6 +548,7 @@ class KpitalNotificationListener : NotificationListenerService() {
 
         // 2.0 Descarte preventivo de saldos informativos diarios (Caja Social, Bancolombia, etc.) y promociones
         if (isInformationalOrIgnored(lower)) {
+            recordDiag("[$eventType] $packageName -> ign:info/promo")
             Log.i(TAG, "[$eventType] Notificación descartada por ser informativa de saldo, oferta o seguridad: '$title - $textToProcess'")
             return
         }
@@ -536,13 +616,16 @@ class KpitalNotificationListener : NotificationListenerService() {
             // Una notificación se considera transacción si Go Core la parseó exitosamente con monto > 0
             // (o si es un envío confirmado de Nequi donde el push no incluye el monto numérico para que el usuario lo digite)
             if (!obj.optBoolean("parsed", false) || (amount <= 0.0 && !isNequiZeroAmtTx)) {
+                recordDiag("[$eventType] $packageName -> no_parse(amt=$amount)")
                 Log.i(TAG, "Notificación descartada: No contiene una transacción financiera válida (parsed=${obj.optBoolean("parsed", false)}, amount=$amount) en '$title - $textToProcess'.")
                 return
             }
 
             description = obj.optString("description", description)
             txType = obj.optString("txType", "debit")
+            recordDiag("[$eventType] $bank OK (${amount.toLong()} COP)")
         } catch (e: Throwable) {
+            recordDiag("[$eventType] GoErr: ${e.message}")
             Log.e(TAG, "Error procesando con Go Core: ${e.message}", e)
             return
         }

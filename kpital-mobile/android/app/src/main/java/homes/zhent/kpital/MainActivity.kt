@@ -1,10 +1,13 @@
 package homes.zhent.kpital
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var statusTextView: TextView
     private lateinit var overlayStatusTextView: TextView
+    private lateinit var diagnosticsTextView: TextView
     private lateinit var userSessionLayout: LinearLayout
     private lateinit var loginFormLayout: LinearLayout
     private lateinit var welcomeUserTextView: TextView
@@ -202,6 +206,16 @@ class MainActivity : Activity() {
         BankRateAlertManager.fetchRateAlertsAsync(this) { rateAlerts ->
             runOnUiThread {
                 renderBankRateAlertsUI(rateAlerts)
+            }
+        }
+
+        // Solicitar permiso de notificaciones en Android 13+ (API 33+) para alertas de respaldo
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1033)
+                }
+            } catch (_: Exception) {
             }
         }
 
@@ -480,9 +494,101 @@ class MainActivity : Activity() {
             text = "💡 Permite que cuando Nequi, Nu o Bancolombia envíen una notificación, aparezca el selector táctil de cajita de inmediato."
             textSize = 10f
             setTextColor(Color.parseColor("#64748b"))
-            setPadding(0, 6, 0, 14)
+            setPadding(0, 6, 0, 10)
         }
         collapsibleSettingsCard.addView(overlayHelpView)
+
+        val appInfoButton = Button(this).apply {
+            text = "3. Info de la App (Ajustes restringidos y Batería)"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#e2e8f0"))
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#1e293b"))
+                setStroke(1, Color.parseColor("#475569"))
+            }
+            setPadding(16, 8, 16, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 12)
+            }
+            setOnClickListener {
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "Abre Ajustes > Aplicaciones > Kpital Mobile", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        collapsibleSettingsCard.addView(appInfoButton)
+
+        // Panel de Diagnóstico en Vivo del NotificationListener
+        val diagCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 14, 20, 14)
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#070b14"))
+                setStroke(1, Color.parseColor("#1e293b"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 8)
+            }
+        }
+
+        val diagHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val diagTitle = TextView(this).apply {
+            text = "🩺 Diagnóstico del Motor"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38bdf8"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        diagHeaderRow.addView(diagTitle)
+
+        val copyDiagBtn = Button(this).apply {
+            text = "📋 Copiar"
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#cbd5e1"))
+            background = GradientDrawable().apply {
+                cornerRadius = 10f
+                setColor(Color.parseColor("#0f172a"))
+                setStroke(1, Color.parseColor("#334155"))
+            }
+            setPadding(14, 4, 14, 4)
+            setOnClickListener {
+                val report = KpitalNotificationListener.getDiagnosticsText(this@MainActivity)
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Kpital Diagnostics", report))
+                Toast.makeText(this@MainActivity, "Diagnóstico copiado al portapapeles", Toast.LENGTH_SHORT).show()
+            }
+        }
+        diagHeaderRow.addView(copyDiagBtn)
+        diagCard.addView(diagHeaderRow)
+
+        diagnosticsTextView = TextView(this).apply {
+            text = KpitalNotificationListener.getDiagnosticsText(this@MainActivity)
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#94a3b8"))
+            setPadding(0, 8, 0, 0)
+        }
+        diagCard.addView(diagnosticsTextView)
+        collapsibleSettingsCard.addView(diagCard)
 
         // Separador interno
         collapsibleSettingsCard.addView(createSeparator())
@@ -2531,6 +2637,10 @@ class MainActivity : Activity() {
         overlayStatusTextView.text = if (overlayEnabled) "● Ventana Emergente Automática: ACTIVO" else "○ Ventana Emergente Automática: PENDIENTE"
         overlayStatusTextView.setTextColor(if (overlayEnabled) Color.parseColor("#10b981") else Color.parseColor("#f59e0b"))
 
+        if (::diagnosticsTextView.isInitialized) {
+            diagnosticsTextView.text = KpitalNotificationListener.getDiagnosticsText(this)
+        }
+
         val savedToken = prefs.getString("auth_token", "") ?: ""
         val hasToken = savedToken.isNotBlank()
         val allOk = notifEnabled && isBound && overlayEnabled && hasToken
@@ -2555,7 +2665,10 @@ class MainActivity : Activity() {
                         setStroke(1, Color.parseColor("#f59e0b"))
                     }
                     setOnClickListener {
-                        Toast.makeText(this@MainActivity, "Android desconectó el listener al actualizar. Desactiva y activa el interruptor de Kpital", Toast.LENGTH_LONG).show()
+                        isSettingsExpanded = true
+                        collapsibleSettingsCard.visibility = View.VISIBLE
+                        btnToggleSettings.text = "⚙️ Ajustes ▲"
+                        Toast.makeText(this@MainActivity, "Android aún no enlaza el listener. Revisa Diagnóstico o reactiva el permiso de Kpital", Toast.LENGTH_LONG).show()
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                 } else if (!notifEnabled || !overlayEnabled) {
@@ -2566,7 +2679,15 @@ class MainActivity : Activity() {
                         setColor(Color.parseColor("#2a1e04"))
                         setStroke(1, Color.parseColor("#f59e0b"))
                     }
-                    setOnClickListener(null)
+                    setOnClickListener {
+                        isSettingsExpanded = true
+                        collapsibleSettingsCard.visibility = View.VISIBLE
+                        btnToggleSettings.text = "⚙️ Ajustes ▲"
+                        val missing = mutableListOf<String>()
+                        if (!notifEnabled) missing.add("Lectura de Notificaciones")
+                        if (!overlayEnabled) missing.add("Ventana Emergente Automática")
+                        Toast.makeText(this@MainActivity, "Falta activar: ${missing.joinToString(" y ")}", Toast.LENGTH_LONG).show()
+                    }
                 } else {
                     text = "⚪ Sin Sesión"
                     setTextColor(Color.parseColor("#94a3b8"))
