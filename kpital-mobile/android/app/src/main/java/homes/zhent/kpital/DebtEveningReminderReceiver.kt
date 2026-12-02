@@ -28,7 +28,7 @@ class DebtEveningReminderReceiver : BroadcastReceiver() {
             "android.intent.action.QUICKBOOT_POWERON",
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 Log.i(TAG, "Sistema reiniciado o APK actualizado ($action). Reconectando KpitalNotificationListener y alarma 8PM...")
-                KpitalNotificationListener.requestRebindIfDisconnected(appContext, forceToggle = true)
+                KpitalNotificationListener.requestRebindIfDisconnected(appContext, forceRebind = true)
                 DebtAlertManager.scheduleDaily8PmAlarm(appContext)
             }
 

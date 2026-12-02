@@ -7,12 +7,17 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.text.TextUtils
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import core.Core
 import org.json.JSONObject
 
@@ -30,46 +35,140 @@ class KpitalNotificationListener : NotificationListenerService() {
         private const val CHANNEL_ID = "kpital_urgent_alerts"
 
         // Estado de conexión del Binder con el sistema Android OS
+        @Volatile
         var isConnected: Boolean = false
             private set
 
         @Volatile
         private var activeInstance: KpitalNotificationListener? = null
 
-        /**
-         * Fuerza a Android a reconectar el listener si el sistema lo desconectó
-         * tras actualizar el APK (incluyendo reinicio del componente en PackageManager).
-         */
-        fun requestRebindIfDisconnected(context: Context, forceToggle: Boolean = false) {
+        @Volatile
+        private var lastRebindRequestMs: Long = 0L
+
+        @Volatile
+        private var connectionChangeListener: ((Boolean) -> Unit)? = null
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun setOnConnectionChangeListener(listener: ((Boolean) -> Unit)?) {
+            connectionChangeListener = listener
+        }
+
+        private fun notifyConnectionChanged(connected: Boolean) {
             try {
-                val component = ComponentName(context, KpitalNotificationListener::class.java)
-                if (!isConnected || forceToggle) {
-                    try {
-                        val pm = context.packageManager
-                        pm.setComponentEnabledSetting(
-                            component,
-                            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                            android.content.pm.PackageManager.DONT_KILL_APP
-                        )
-                        pm.setComponentEnabledSetting(
-                            component,
-                            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                            android.content.pm.PackageManager.DONT_KILL_APP
-                        )
-                        Log.d(TAG, "Componente KpitalNotificationListener reiniciado en PackageManager")
-                    } catch (pmErr: Exception) {
-                        Log.w(TAG, "No se pudo alternar estado del componente: ${pmErr.message}")
-                    }
+                connectionChangeListener?.invoke(connected)
+            } catch (e: Exception) {
+                Log.w(TAG, "Error notificando cambio de estado de conexión: ${e.message}")
+            }
+        }
+
+        /**
+         * Verifica de forma confiable si el usuario otorgó el permiso de Acceso a Notificaciones.
+         */
+        fun isNotificationAccessGranted(context: Context): Boolean {
+            val appCtx = context.applicationContext
+            try {
+                if (NotificationManagerCompat.getEnabledListenerPackages(appCtx).contains(appCtx.packageName)) {
+                    return true
                 }
+            } catch (_: Exception) {
+                // Fallback a Settings.Secure
+            }
+            return try {
+                val flat = Settings.Secure.getString(appCtx.contentResolver, "enabled_notification_listeners")
+                if (!TextUtils.isEmpty(flat)) {
+                    flat.split(":").any { entry ->
+                        val cn = ComponentName.unflattenFromString(entry)
+                        cn != null && TextUtils.equals(appCtx.packageName, cn.packageName)
+                    }
+                } else {
+                    false
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        /**
+         * Reconecta de forma segura el NotificationListenerService usando únicamente la API oficial
+         * NotificationListenerService.requestRebind().
+         *
+         * IMPORTANTE: NUNCA se debe llamar setComponentEnabledSetting(COMPONENT_ENABLED_STATE_DISABLED)
+         * sobre un NotificationListenerService en Android 11-15 (targetSdk 34), porque ManagedServices
+         * desvincula el servicio de forma asíncrona y bloquea/cancela el bind incluso tras reactivar
+         * el permiso manualmente en Ajustes. Solo se re-habilita si por alguna razón quedó DISABLED.
+         */
+        fun requestRebindIfDisconnected(context: Context, forceRebind: Boolean = false) {
+            val appCtx = context.applicationContext
+            try {
+                val component = ComponentName(appCtx, KpitalNotificationListener::class.java)
+
+                // Auto-sanación unidireccional: solo reactivar si quedó marcado como DISABLED en una versión anterior
+                try {
+                    val pm = appCtx.packageManager
+                    val state = pm.getComponentEnabledSetting(component)
+                    if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                        state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                        state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                    ) {
+                        pm.setComponentEnabledSetting(
+                            component,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP
+                        )
+                        Log.i(TAG, "Componente KpitalNotificationListener restaurado de DISABLED a ENABLED")
+                    }
+                } catch (pmErr: Exception) {
+                    Log.w(TAG, "No se pudo verificar estado del componente: ${pmErr.message}")
+                }
+
+                if (!isNotificationAccessGranted(appCtx)) {
+                    Log.d(TAG, "Permiso de acceso a notificaciones aún no otorgado; omitiendo requestRebind.")
+                    return
+                }
+
+                if (isConnected && !forceRebind) {
+                    activeInstance?.scanActiveNotifications()
+                    return
+                }
+
+                val now = System.currentTimeMillis()
+                if (!forceRebind && (now - lastRebindRequestMs) < 1500L) {
+                    return
+                }
+                lastRebindRequestMs = now
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    Log.d(TAG, "Solicitando requestRebind para KpitalNotificationListener...")
+                    Log.i(TAG, "Solicitando requestRebind oficial para KpitalNotificationListener...")
                     requestRebind(component)
                 }
-                if (isConnected) {
-                    activeInstance?.scanActiveNotifications()
-                }
+
+                // Reintento suave único a los 2s si Android aún no completó el enlace tras actualizar el APK
+                mainHandler.postDelayed({
+                    try {
+                        if (!isConnected && isNotificationAccessGranted(appCtx) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            Log.i(TAG, "Reintento diferido de requestRebind para KpitalNotificationListener...")
+                            requestRebind(component)
+                        }
+                    } catch (retryErr: Exception) {
+                        Log.w(TAG, "Error en reintento diferido de requestRebind: ${retryErr.message}")
+                    }
+                }, 2000L)
             } catch (e: Exception) {
                 Log.w(TAG, "requestRebind no pudo ejecutarse: ${e.message}")
+            }
+        }
+
+        /**
+         * Escanea manualmente las notificaciones activas actuales si el servicio está enlazado.
+         * Retorna el número de notificaciones en la barra de estado, o -1 si no está conectado.
+         */
+        fun scanActiveNow(): Int {
+            val instance = activeInstance
+            return if (isConnected && instance != null) {
+                instance.scanActiveNotifications()
+            } else {
+                -1
             }
         }
 
@@ -201,6 +300,18 @@ class KpitalNotificationListener : NotificationListenerService() {
         super.onCreate()
         createNotificationChannel()
         try {
+            val prefs = getSharedPreferences("kpital_mobile_prefs", Context.MODE_PRIVATE)
+            val savedToken = prefs.getString("auth_token", "") ?: ""
+            Core.initConfig(
+                "https://titanes-portfolio-backend.onrender.com",
+                "titanes_sec_e8b919f4088a53e6b4d32091c6e1a4e2",
+                savedToken,
+                true
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudo inicializar Go Core en onCreate del listener: ${t.message}")
+        }
+        try {
             DebtAlertManager.scheduleDaily8PmAlarm(this)
         } catch (e: Exception) {
             Log.e(TAG, "Error programando alarma 8PM en listener onCreate: ${e.message}")
@@ -212,6 +323,7 @@ class KpitalNotificationListener : NotificationListenerService() {
         isConnected = true
         activeInstance = this
         Log.i(TAG, "🟢 KpitalNotificationListener conectado exitosamente a Android OS")
+        notifyConnectionChanged(true)
         try {
             DebtAlertManager.scheduleDaily8PmAlarm(this)
         } catch (e: Exception) {
@@ -227,21 +339,25 @@ class KpitalNotificationListener : NotificationListenerService() {
             activeInstance = null
         }
         Log.w(TAG, "🔴 KpitalNotificationListener desconectado por Android OS")
+        notifyConnectionChanged(false)
     }
 
     /**
      * Escanea todas las notificaciones activas actualmente presentes en la barra de estado
      * para recuperar movimientos que hayan llegado mientras el servicio se reconectaba.
      */
-    fun scanActiveNotifications() {
-        try {
-            val currentList = activeNotifications ?: return
+    fun scanActiveNotifications(): Int {
+        if (!isConnected) return -1
+        return try {
+            val currentList = activeNotifications ?: return 0
             Log.d(TAG, "Escaneando ${currentList.size} notificaciones activas en la barra de estado...")
             for (sbn in currentList) {
                 handleNotificationEvent(sbn, "ACTIVE_SCAN")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "No se pudieron escanear notificaciones activas: ${e.message}")
+            currentList.size
+        } catch (t: Throwable) {
+            Log.w(TAG, "No se pudieron escanear notificaciones activas: ${t.message}")
+            -1
         }
     }
 

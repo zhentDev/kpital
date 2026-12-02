@@ -166,6 +166,13 @@ class MainActivity : Activity() {
             }
         }
 
+        // Actualizar indicador de estado en tiempo real en cuanto Android enlaza/desenlaza el listener
+        KpitalNotificationListener.setOnConnectionChangeListener {
+            runOnUiThread {
+                updatePermissionStatus()
+            }
+        }
+
         // Iniciar monitoreo continuo de alertas de bolsa (cada 5 min)
         StockAlertManager.startPolling(this, intervalMinutes = 5)
         StockAlertManager.setOnAlertsUpdatedListener { pollResult ->
@@ -249,6 +256,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        KpitalNotificationListener.setOnConnectionChangeListener(null)
         StockAlertManager.stopPolling()
     }
 
@@ -272,8 +280,13 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
+        val appVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
         val titleView = TextView(this).apply {
-            text = "Kpital Mobile"
+            text = if (appVer.isNotBlank()) "Kpital Mobile v$appVer" else "Kpital Mobile"
             textSize = 22f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -387,6 +400,47 @@ class MainActivity : Activity() {
             }
         }
         collapsibleSettingsCard.addView(permButton)
+
+        val rebindScanButton = Button(this).apply {
+            text = "🔄 Verificar Conexión y Escanear Barra"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#38bdf8"))
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#0c2340"))
+                setStroke(1, Color.parseColor("#0284c7"))
+            }
+            setPadding(16, 8, 16, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 8, 0, 0)
+            }
+            setOnClickListener {
+                if (!isNotificationServiceEnabled()) {
+                    Toast.makeText(this@MainActivity, "Primero activa el permiso de Notificaciones de Kpital", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    return@setOnClickListener
+                }
+                if (KpitalNotificationListener.isConnected) {
+                    val scanned = KpitalNotificationListener.scanActiveNow()
+                    refreshHistoryUI()
+                    updatePermissionStatus()
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (scanned >= 0) "🟢 Listener conectado • $scanned notificaciones revisadas" else "🟡 Reconectando listener...",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    KpitalNotificationListener.requestRebindIfDisconnected(this@MainActivity, forceRebind = true)
+                    updatePermissionStatus()
+                    Toast.makeText(this@MainActivity, "🔄 Solicitando reconexión oficial al sistema Android...", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        collapsibleSettingsCard.addView(rebindScanButton)
 
         // Estado del Permiso de Ventana Flotante
         overlayStatusTextView = TextView(this).apply {
@@ -2528,17 +2582,6 @@ class MainActivity : Activity() {
     }
 
     private fun isNotificationServiceEnabled(): Boolean {
-        val pkgName = packageName
-        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-        if (!TextUtils.isEmpty(flat)) {
-            val names = flat.split(":").toTypedArray()
-            for (name in names) {
-                val cn = ComponentName.unflattenFromString(name)
-                if (cn != null && TextUtils.equals(pkgName, cn.packageName)) {
-                    return true
-                }
-            }
-        }
-        return false
+        return KpitalNotificationListener.isNotificationAccessGranted(this)
     }
 }
