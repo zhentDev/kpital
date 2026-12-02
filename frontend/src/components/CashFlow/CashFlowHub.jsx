@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { fetchFxHistory, fetchLiveQuotes, fetchNAV } from "../../api/client";
+import { supabase, OWNER_USER_ID } from "../../shared/api/supabaseClient";
 import { useCashFlowStore } from "../../store/cashFlowStore";
 import { useFixedIncomeStore } from "../../store/fixedIncomeStore";
 import { usePortfolioStore } from "../../store/portfolioStore";
@@ -385,29 +386,65 @@ export default function CashFlowHub() {
     }
   }, [initFetchCashFlow, initFetchCustomStrategies, initFetchPurchases]);
 
-  // Live auto-polling for mobile webhook movements (every 10s when active and no modal open)
+  // Live auto-polling (5s) + Supabase Realtime for instant Kpital Mobile movement updates
   useEffect(() => {
-    const pollInterval = setInterval(() => {
-      if (
+    const hasOpenModal = () =>
+      Boolean(
         cardConfigModalOpen ||
-        expenseModalOpen ||
-        paymentModalOpen ||
-        debtModalOpen ||
-        debtPaymentModalOpen ||
-        payrollEntityModalOpen ||
-        payrollModalOpen ||
-        creditPurchaseModalOpen
-      ) {
-        return;
-      }
-      if (document.visibilityState !== "visible") {
+          expenseModalOpen ||
+          paymentModalOpen ||
+          debtModalOpen ||
+          debtPaymentModalOpen ||
+          payrollEntityModalOpen ||
+          payrollModalOpen ||
+          creditPurchaseModalOpen
+      );
+
+    const triggerLiveRefresh = () => {
+      if (hasOpenModal() || document.visibilityState !== "visible") {
         return;
       }
       initFetchCashFlow({ silent: true });
       if (typeof initFetchFixedIncome === "function") {
         initFetchFixedIncome();
       }
-    }, 10000);
+    };
+
+    const pollInterval = setInterval(triggerLiveRefresh, 5000);
+
+    // Supabase Realtime subscription for near-instant (<1s) mobile-to-web sync
+    let realtimeDebounce = null;
+    const scheduleRealtimeRefresh = () => {
+      if (realtimeDebounce) clearTimeout(realtimeDebounce);
+      realtimeDebounce = setTimeout(() => {
+        realtimeDebounce = null;
+        triggerLiveRefresh();
+      }, 400);
+    };
+
+    const realtimeChannel = supabase
+      .channel("kpital-cashflow-live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "cf_movements", filter: `user_id=eq.${OWNER_USER_ID}` },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "cf_credit_payments", filter: `user_id=eq.${OWNER_USER_ID}` },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "cf_credit_cards", filter: `user_id=eq.${OWNER_USER_ID}` },
+        scheduleRealtimeRefresh
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "cf_debts", filter: `user_id=eq.${OWNER_USER_ID}` },
+        scheduleRealtimeRefresh
+      )
+      .subscribe();
 
     // Instant refresh when user returns to tab / unlocks phone
     const handleVisibilityOrFocus = () => {
@@ -424,6 +461,8 @@ export default function CashFlowHub() {
 
     return () => {
       clearInterval(pollInterval);
+      if (realtimeDebounce) clearTimeout(realtimeDebounce);
+      supabase.removeChannel(realtimeChannel);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };

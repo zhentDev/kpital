@@ -33,6 +33,7 @@ import { isMainOwnerUser, getCurrentUserEmail, useAuthStore } from "./authStore"
 import { directDeleteCreditPurchase, directSaveCashFlow } from "../shared/api/directSupabase";
 
 let syncDebounceTimer = null;
+let isSilentFetchInFlight = false;
 
 const DEFAULT_RATIOS = {
   needs: 40,
@@ -286,11 +287,13 @@ export const useCashFlowStore = create(
 
     // ── Initialization directly from Supabase Cloud Database (SSOT) ──
     initFetchCashFlow: async (options = {}) => {
+      if (options?.silent && (get().isSyncing || syncDebounceTimer !== null || isSilentFetchInFlight)) {
+        return;
+      }
+      if (options?.silent) {
+        isSilentFetchInFlight = true;
+      }
       try {
-        // Do not let a silent background poll clobber in-flight user edits or period switches
-        if (options?.silent && (get().isSyncing || syncDebounceTimer !== null)) {
-          return;
-        }
         if (typeof window !== "undefined") {
           localStorage.removeItem("titanes_cash_flow_store_v2");
           localStorage.removeItem("titanes_cash_flow_store");
@@ -1353,6 +1356,10 @@ export const useCashFlowStore = create(
       } catch (err) {
         console.error("[CashFlow] Failed to load data from backend database:", err);
         set({ isInitialized: true });
+      } finally {
+        if (options?.silent) {
+          isSilentFetchInFlight = false;
+        }
       }
     },
 
@@ -1373,9 +1380,11 @@ export const useCashFlowStore = create(
         // Cancel previous pending sync timer to debounce rapid updates
         if (syncDebounceTimer) {
           clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
         }
 
         syncDebounceTimer = setTimeout(async () => {
+          syncDebounceTimer = null;
           set({ isSyncing: true });
           try {
             const currentState = get();
