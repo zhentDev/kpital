@@ -895,40 +895,83 @@ export async function directSaveCashFlow(payload = {}) {
     };
 
     const syncEnvelopesForPeriods = async () => {
-      const targetPeriodsToReplace = [...forwardPeriodKeys, "base"];
-      await supabase
-        .from("cf_budget_envelopes")
-        .delete()
-        .eq("user_id", uid)
-        .in("period", targetPeriodsToReplace);
+      // Safeguard: never overwrite DB envelopes with a stripped/empty snapshot (e.g. from a transient read or auto-sync)
+      const baseSnap = effectivePeriodsData[currentActiveP];
+      const baseNeedsLen = Array.isArray(baseSnap?.needs) ? baseSnap.needs.length : 0;
+      const baseWantsLen = Array.isArray(baseSnap?.wants) ? baseSnap.wants.length : 0;
+      const baseWealthLen = Array.isArray(baseSnap?.wealth) ? baseSnap.wealth.length : 0;
+      if (baseNeedsLen === 0 && baseWantsLen === 0 && baseWealthLen <= 1) {
+        console.warn("[DirectSupabase] Safeguard: blocked saving empty budget envelopes snapshot for", currentActiveP);
+        return;
+      }
 
+      const targetPeriodsToReplace = [...forwardPeriodKeys, "base"];
       const allEnvRows = [];
+      const validKeysSet = new Set();
+
+      const addRow = (item, pillar, periodKey) => {
+        if (!item || !item.id) return;
+        const compositeKey = `${periodKey}::${item.id}`;
+        if (validKeysSet.has(compositeKey)) return;
+        validKeysSet.add(compositeKey);
+        allEnvRows.push(mapEnvelopeRow(item, pillar, periodKey));
+      };
+
       forwardPeriodKeys.forEach((pKey) => {
         const snap = effectivePeriodsData[pKey];
         if (!snap) return;
+        const snapNeeds = Array.isArray(snap.needs) ? snap.needs : [];
+        const snapWants = Array.isArray(snap.wants) ? snap.wants : [];
+        const snapWealth = Array.isArray(snap.wealth) ? snap.wealth : [];
+        // Never wipe a period that has an empty snapshot while baseSnap has real envelopes
+        if (snapNeeds.length === 0 && snapWants.length === 0 && snapWealth.length <= 1) return;
         ["inflows", "needs", "wants", "wealth"].forEach((pillar) => {
-          (snap[pillar] || []).forEach((item) => {
-            if (item && item.id) {
-              allEnvRows.push(mapEnvelopeRow(item, pillar, pKey));
-            }
-          });
+          (snap[pillar] || []).forEach((item) => addRow(item, pillar, pKey));
         });
       });
 
       // Keep 'base' synchronized with currentActiveP for mobile webhook rubros
-      const baseSnap = effectivePeriodsData[currentActiveP];
       if (baseSnap) {
         ["inflows", "needs", "wants", "wealth"].forEach((pillar) => {
-          (baseSnap[pillar] || []).forEach((item) => {
-            if (item && item.id) {
-              allEnvRows.push(mapEnvelopeRow(item, pillar, "base"));
-            }
-          });
+          (baseSnap[pillar] || []).forEach((item) => addRow(item, pillar, "base"));
         });
       }
 
-      if (allEnvRows.length > 0) {
-        await supabase.from("cf_budget_envelopes").upsert(allEnvRows);
+      if (allEnvRows.length === 0) return;
+
+      // 1. ATOMIC-SAFE: Upsert new/updated rows FIRST so concurrent polls NEVER see an empty table
+      const { error: upsertErr } = await supabase.from("cf_budget_envelopes").upsert(allEnvRows);
+      if (upsertErr) {
+        console.error("[DirectSupabase] Envelope upsert error (skipping stale cleanup):", upsertErr);
+        return;
+      }
+
+      // 2. Only AFTER upsert succeeds, prune rows that were explicitly removed by the user
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from("cf_budget_envelopes")
+        .select("id,period")
+        .eq("user_id", uid)
+        .in("period", targetPeriodsToReplace);
+
+      if (!fetchErr && Array.isArray(existingRows)) {
+        const staleByPeriod = {};
+        existingRows.forEach((r) => {
+          const compositeKey = `${r.period}::${r.id}`;
+          if (!validKeysSet.has(compositeKey)) {
+            if (!staleByPeriod[r.period]) staleByPeriod[r.period] = [];
+            staleByPeriod[r.period].push(r.id);
+          }
+        });
+        await Promise.all(
+          Object.entries(staleByPeriod).map(([pKey, staleIds]) =>
+            supabase
+              .from("cf_budget_envelopes")
+              .delete()
+              .eq("user_id", uid)
+              .eq("period", pKey)
+              .in("id", staleIds)
+          )
+        );
       }
     };
 

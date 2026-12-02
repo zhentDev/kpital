@@ -1302,23 +1302,45 @@ export const useCashFlowStore = create(
 
         // Load exact envelopes and ratios for the period the user is currently viewing (activeP)
         const targetSnap = cleanedPeriodsData[activeP];
-        const activeInflows = targetSnap?.inflows?.length ? targetSnap.inflows : getRecurringItems(mergedInflows, activeP);
-        const activeNeeds = targetSnap?.needs?.length ? targetSnap.needs : getRecurringItems(mergedNeeds, activeP);
-        const activeWants = targetSnap?.wants?.length ? targetSnap.wants : getRecurringItems(mergedWants, activeP);
-        const activeWealth = targetSnap?.wealth?.length ? targetSnap.wealth : getRecurringItems(mergedWealth, activeP);
+        let activeInflows = targetSnap?.inflows?.length ? targetSnap.inflows : getRecurringItems(mergedInflows, activeP);
+        let activeNeeds = targetSnap?.needs?.length ? targetSnap.needs : getRecurringItems(mergedNeeds, activeP);
+        let activeWants = targetSnap?.wants?.length ? targetSnap.wants : getRecurringItems(mergedWants, activeP);
+        let activeWealth = targetSnap?.wealth?.length ? targetSnap.wealth : getRecurringItems(mergedWealth, activeP);
+
+        // Safeguard: if a silent poll or partial snapshot returned empty needs & wants while we have valid envelopes locally (or in a prior period), preserve them
+        if (activeNeeds.length === 0 && activeWants.length === 0) {
+          if (existingState.needs?.length > 0 || existingState.wants?.length > 0) {
+            activeInflows = existingState.inflows?.length ? existingState.inflows : activeInflows;
+            activeNeeds = existingState.needs || [];
+            activeWants = existingState.wants || [];
+            activeWealth = existingState.wealth?.length ? existingState.wealth : activeWealth;
+          } else {
+            const fallbackPriorKey = Object.keys(cleanedPeriodsData)
+              .filter((p) => p >= startP && p < activeP && ((cleanedPeriodsData[p]?.needs?.length || 0) > 0 || (cleanedPeriodsData[p]?.wants?.length || 0) > 0))
+              .sort()
+              .pop();
+            if (fallbackPriorKey && cleanedPeriodsData[fallbackPriorKey]) {
+              const priorSnap = cleanedPeriodsData[fallbackPriorKey];
+              activeInflows = getRecurringItems(priorSnap.inflows || [], activeP);
+              activeNeeds = getRecurringItems(priorSnap.needs || [], activeP);
+              activeWants = getRecurringItems(priorSnap.wants || [], activeP);
+              activeWealth = getRecurringItems(priorSnap.wealth || [], activeP);
+            }
+          }
+        }
+
         const activeCustomRatios = targetSnap?.customRatios || resolvedRatios;
         const activeAllocationModel = targetSnap?.allocationModel || source?.allocationModel || cachedLocal?.allocationModel || "custom";
 
-        if (!cleanedPeriodsData[activeP]) {
-          cleanedPeriodsData[activeP] = {
-            inflows: activeInflows,
-            needs: activeNeeds,
-            wants: activeWants,
-            wealth: activeWealth,
-            customRatios: activeCustomRatios,
-            allocationModel: activeAllocationModel,
-          };
-        }
+        cleanedPeriodsData[activeP] = {
+          ...(cleanedPeriodsData[activeP] || {}),
+          inflows: activeInflows,
+          needs: activeNeeds,
+          wants: activeWants,
+          wealth: activeWealth,
+          customRatios: activeCustomRatios,
+          allocationModel: activeAllocationModel,
+        };
 
         const resolvedState = {
           startPeriod: startP,
@@ -4272,6 +4294,10 @@ export const useCashFlowStore = create(
         if (curState.activePeriod && curState.activePeriod < currentCalPeriod) {
           return;
         }
+        // Never trigger auto-sync persistence if core budget envelopes are not loaded
+        if ((curState.needs?.length || 0) === 0 && (curState.wants?.length || 0) === 0) {
+          return;
+        }
         let totalMonthlyYieldCOP = 0;
         let totalCashBalanceCOP = 0;
 
@@ -4418,6 +4444,10 @@ export const useCashFlowStore = create(
         const currentCalPeriod = getCurrentPeriod(payDay);
         // Never overwrite historical snapshots when the user is inspecting a closed past period (e.g. 2026-11)
         if (curState.activePeriod && curState.activePeriod < currentCalPeriod) {
+          return;
+        }
+        // Never trigger auto-sync persistence if core budget envelopes are not loaded
+        if ((curState.needs?.length || 0) === 0 && (curState.wants?.length || 0) === 0) {
           return;
         }
 
