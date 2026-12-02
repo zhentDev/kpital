@@ -489,6 +489,7 @@ object PocketOverlayManager {
             var needsList = mutableListOf<Triple<String, String, String>>()
             var wantsList = mutableListOf<Triple<String, String, String>>()
             var debtsList = mutableListOf<Triple<String, String, String>>()
+            var cardsList = mutableListOf<Triple<String, String, String>>()
 
             try {
                 val respStr = Core.fetchMobileBudgetItems()
@@ -514,9 +515,21 @@ object PocketOverlayManager {
                         val o = dArr.getJSONObject(i)
                         debtsList.add(Triple(o.optString("id"), o.optString("name"), o.optString("icon", "🤝")))
                     }
+                    val cArr = json.optJSONArray("cards") ?: JSONArray()
+                    for (i in 0 until cArr.length()) {
+                        val o = cArr.getJSONObject(i)
+                        cardsList.add(Triple(o.optString("id"), o.optString("name"), o.optString("icon", "💳")))
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Error fetching rubros in overlay: ${e.message}")
+            }
+
+            if (cardsList.isEmpty()) {
+                cardsList = mutableListOf(
+                    Triple("card_pay:cc_rappi", "RappiCard Visa (MSI)", "🧡"),
+                    Triple("card_pay:cc_nu", "Tarjeta Nu Mastercard", "💜")
+                )
             }
 
             if (wealthList.isEmpty() && needsList.isEmpty() && wantsList.isEmpty()) {
@@ -553,6 +566,7 @@ object PocketOverlayManager {
                     needsList = needsList,
                     wantsList = wantsList,
                     debtsList = debtsList,
+                    cardsList = cardsList,
                     onRubroSelected = { rId, rName, rPillar ->
                         submitFinalOverlayTransaction(
                             appContext = appContext,
@@ -582,6 +596,7 @@ object PocketOverlayManager {
         needsList: List<Triple<String, String, String>>,
         wantsList: List<Triple<String, String, String>>,
         debtsList: List<Triple<String, String, String>> = emptyList(),
+        cardsList: List<Triple<String, String, String>> = emptyList(),
         onRubroSelected: (String, String, String) -> Unit
     ) {
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
@@ -593,6 +608,16 @@ object PocketOverlayManager {
                     val personTitle = d.second.split("•").firstOrNull()?.trim() ?: d.second
                     addOverlayRubroButton(appContext, layout, d.second, d.third, "#f59e0b") {
                         onRubroSelected(d.first, "💸 Deudas Pagadas • $personTitle", "income")
+                    }
+                }
+            }
+
+            if (cardsList.isNotEmpty()) {
+                addOverlayPillarTag(appContext, layout, "💳 ¿Es un Pago / Abono a tu Tarjeta? (Libera cupo)", "#ec4899", "#3b0724")
+                for (c in cardsList) {
+                    val cardTitle = c.second.split("•").firstOrNull()?.trim() ?: c.second
+                    addOverlayRubroButton(appContext, layout, "Pagar ${c.second}", c.third, "#ec4899") {
+                        onRubroSelected(c.first, "💳 Pago $cardTitle", "card_payment")
                     }
                 }
             }
@@ -646,6 +671,17 @@ object PocketOverlayManager {
         }
         addOverlayRubroButton(appContext, layout, "Préstamo (Por Cobrar / Retornable)", "🤝", "#f59e0b") {
             onRubroSelected("loan_receivable", "Préstamos (Por Cobrar)", "receivable")
+        }
+
+        // ── 0b. PAGO / ABONO A TARJETA DE CRÉDITO (LIBERA CUPO SIN DUPLICAR GASTO) ──
+        if (cardsList.isNotEmpty()) {
+            addOverlayPillarTag(appContext, layout, "💳 Pago / Abono a Tarjeta de Crédito (Libera cupo)", "#ec4899", "#3b0724")
+            for (c in cardsList) {
+                val cardTitle = c.second.split("•").firstOrNull()?.trim() ?: c.second
+                addOverlayRubroButton(appContext, layout, "Pagar ${c.second}", c.third, "#ec4899") {
+                    onRubroSelected(c.first, "💳 Pago $cardTitle", "card_payment")
+                }
+            }
         }
 
         // ── 1. PATRIMONIO (VERDES) ──

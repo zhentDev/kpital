@@ -400,7 +400,13 @@ export default function CashFlowHub() {
       ) {
         return;
       }
+      if (document.visibilityState !== "visible") {
+        return;
+      }
       initFetchCashFlow({ silent: true });
+      if (typeof initFetchFixedIncome === "function") {
+        initFetchFixedIncome();
+      }
     }, 10000);
 
     // Instant refresh when user returns to tab / unlocks phone

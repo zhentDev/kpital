@@ -646,6 +646,36 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 	}
 
 	rawLower := strings.ToLower(rawText + " " + description)
+	targetCardPayId := ""
+	if strings.HasPrefix(budgetItemId, "card_pay:") {
+		targetCardPayId = strings.TrimSpace(strings.TrimPrefix(budgetItemId, "card_pay:"))
+	}
+	if targetCardPayId != "" {
+		paySourceType := "bank"
+		var paySourceAccId interface{} = nil
+		if matchedAcc != nil {
+			accNameLower := strings.ToLower(matchedAcc.Name)
+			if matchedAcc.ID == "acc_nu_debito" || strings.Contains(accNameLower, "nómina") || strings.Contains(accNameLower, "nomina") || strings.Contains(accNameLower, "nu débito") || strings.Contains(accNameLower, "nu debito") {
+				paySourceType = "payroll"
+			} else {
+				paySourceType = "fixed_income"
+			}
+			paySourceAccId = matchedAcc.ID
+			targetName = matchedAcc.Name
+		} else if sourceType == "payroll" {
+			paySourceType = "payroll"
+			paySourceAccId = "acc_nu_debito"
+		}
+
+		if err := applyMobileCreditCardPaymentInSupabase(targetCardPayId, txId, period, dateStr, timeStr, amount, paySourceType, paySourceAccId, targetName, description, rawText); err != nil {
+			return err
+		}
+		if matchedAcc != nil {
+			return syncFixedIncomeDirect(matchedAcc, txId, bank, description, "debit", amount, rawText, budgetItemName, dateStr, timeStr)
+		}
+		return nil
+	}
+
 	isSalaryTx := strings.EqualFold(txType, "credit") && (budgetItemId == "income_salary" || budgetItemId == "in_salary" || strings.Contains(rawLower, "citibank") || strings.Contains(strings.ToLower(budgetItemName), "salario") || strings.Contains(strings.ToLower(budgetItemName), "nómina"))
 	isLoanTx := budgetItemId == "loan_receivable" || budgetItemType == "receivable" || budgetItemType == "loan"
 	targetDebtId := ""
@@ -886,6 +916,98 @@ func applyMobileDebtPaymentInSupabase(debtId, movementId string, amount float64,
 	return nil
 }
 
+func applyMobileCreditCardPaymentInSupabase(cardId, movementId, period, dateStr, timeStr string, amount float64, sourceType string, sourceAccountId interface{}, sourceAccountName, description, rawText string) error {
+	cardName := cardId
+	currentUsed := 0.0
+	prevOffset := 0.0
+	extraCard := make(map[string]interface{})
+
+	cardBytes, err := supabaseDo("GET", fmt.Sprintf("/cf_credit_cards?id=eq.%s&user_id=eq.%s", url.QueryEscape(cardId), DefaultOwnerId), nil, "")
+	if err == nil {
+		var cardRows []struct {
+			ID        string                 `json:"id"`
+			Name      string                 `json:"name"`
+			UsedLimit float64                `json:"used_limit"`
+			ExtraJSON map[string]interface{} `json:"extra_json"`
+		}
+		if json.Unmarshal(cardBytes, &cardRows) == nil && len(cardRows) > 0 {
+			c := cardRows[0]
+			if strings.TrimSpace(c.Name) != "" {
+				cardName = c.Name
+			}
+			currentUsed = c.UsedLimit
+			for k, v := range c.ExtraJSON {
+				extraCard[k] = v
+			}
+			if off, ok := extraCard["calibrationOffset"].(float64); ok {
+				prevOffset = off
+			}
+		}
+	}
+
+	nowIso := time.Now().UTC().Format(time.RFC3339)
+	newUsed := math.Max(0, math.Round((currentUsed-amount)*100)/100)
+	newOffset := math.Round((prevOffset-amount)*100) / 100
+	extraCard["usedLimit"] = newUsed
+	extraCard["calibrationOffset"] = newOffset
+
+	payId := "pay_" + strings.TrimPrefix(movementId, "cf_")
+	noteText := strings.TrimSpace(rawText)
+	if noteText == "" {
+		noteText = strings.TrimSpace(description)
+	}
+	payDesc := fmt.Sprintf("Pago %s (Kpital Mobile)", cardName)
+
+	extraPay := map[string]interface{}{
+		"id":                payId,
+		"cardId":            cardId,
+		"cardName":          cardName,
+		"period":            period,
+		"amount":            amount,
+		"currency":          "COP",
+		"date":              dateStr,
+		"time":              timeStr,
+		"description":       payDesc,
+		"sourceType":        sourceType,
+		"sourceAccountId":   sourceAccountId,
+		"sourceAccount":     sourceAccountName,
+		"sourceAccountName": sourceAccountName,
+		"budgetDeductions":  []interface{}{},
+		"notes":             noteText,
+		"createdAt":         nowIso,
+	}
+
+	payPayload := map[string]interface{}{
+		"id":                     payId,
+		"user_id":                DefaultOwnerId,
+		"card_id":                cardId,
+		"card_name":              cardName,
+		"period":                 period,
+		"amount":                 amount,
+		"date":                   dateStr,
+		"time":                   timeStr,
+		"source_type":            sourceType,
+		"source_account_id":      sourceAccountId,
+		"source_account_name":    sourceAccountName,
+		"budget_deductions_json": []interface{}{},
+		"notes":                  noteText,
+		"extra_json":             extraPay,
+		"created_at":             nowIso,
+	}
+
+	if _, err := supabaseDo("POST", "/cf_credit_payments", payPayload, "return=minimal"); err != nil {
+		return err
+	}
+
+	patchCard := map[string]interface{}{
+		"used_limit": newUsed,
+		"extra_json": extraCard,
+		"updated_at": nowIso,
+	}
+	_, _ = supabaseDo("PATCH", fmt.Sprintf("/cf_credit_cards?id=eq.%s&user_id=eq.%s", url.QueryEscape(cardId), DefaultOwnerId), patchCard, "return=minimal")
+	return nil
+}
+
 // SendTransactionWithRubroToBackend dispatches the user-confirmed transaction with both pocket and budget item (rubro).
 func SendTransactionWithRubroToBackend(bank, account, description, txType string, amount float64, rawText, budgetItemId, budgetItemName, budgetItemType string) string {
 	return SendTransactionWithTimestampToBackend(bank, account, description, txType, amount, rawText, budgetItemId, budgetItemName, budgetItemType, 0)
@@ -1069,12 +1191,51 @@ func FetchMobileBudgetItems() string {
 		}
 	}
 
+	// Also fetch credit cards from cf_credit_cards so Kpital Mobile can assign credit card payments in 1 tap
+	creditCards := []map[string]interface{}{}
+	if cardBytes, errCards := supabaseDo("GET", fmt.Sprintf("/cf_credit_cards?user_id=eq.%s&select=id,name,used_limit,total_limit,extra_json", DefaultOwnerId), nil, ""); errCards == nil {
+		var cRows []struct {
+			ID         string                 `json:"id"`
+			Name       string                 `json:"name"`
+			UsedLimit  float64                `json:"used_limit"`
+			TotalLimit float64                `json:"total_limit"`
+			ExtraJSON  map[string]interface{} `json:"extra_json"`
+		}
+		if json.Unmarshal(cardBytes, &cRows) == nil {
+			for _, c := range cRows {
+				cName := strings.TrimSpace(c.Name)
+				if cName == "" {
+					cName = c.ID
+				}
+				icon := "💳"
+				if c.ExtraJSON != nil {
+					if ic, ok := c.ExtraJSON["icon"].(string); ok && strings.TrimSpace(ic) != "" {
+						icon = ic
+					}
+				}
+				label := fmt.Sprintf("%s • Deuda %s", cName, formatCopDots(c.UsedLimit))
+				if c.UsedLimit <= 0 {
+					label = fmt.Sprintf("%s • Al día ($0)", cName)
+				}
+				creditCards = append(creditCards, map[string]interface{}{
+					"id":        "card_pay:" + c.ID,
+					"cardId":    c.ID,
+					"cardName":  cName,
+					"name":      label,
+					"icon":      icon,
+					"usedLimit": c.UsedLimit,
+				})
+			}
+		}
+	}
+
 	out := map[string]interface{}{
 		"success": true,
 		"wealth":  wealth,
 		"needs":   needs,
 		"wants":   wants,
 		"debts":   activeDebts,
+		"cards":   creditCards,
 	}
 	bytesOut, _ := json.Marshal(out)
 	return string(bytesOut)

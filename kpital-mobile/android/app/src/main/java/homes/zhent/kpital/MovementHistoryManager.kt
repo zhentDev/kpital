@@ -6,6 +6,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -79,8 +80,12 @@ object MovementHistoryManager {
     const val STATUS_DISCARDED = "DISCARDED"
 
     private val lock = ReentrantLock()
+    private val versionCounter = AtomicLong(0L)
+
+    fun getHistoryVersion(): Long = versionCounter.get()
 
     // Listener opcional para notificar a la UI en tiempo real
+    @Volatile
     private var historyChangeListener: (() -> Unit)? = null
 
     fun setOnHistoryChangeListener(listener: (() -> Unit)?) {
@@ -340,6 +345,7 @@ object MovementHistoryManager {
     }
 
     private fun notifyChanged() {
+        versionCounter.incrementAndGet()
         try {
             historyChangeListener?.invoke()
         } catch (e: Exception) {

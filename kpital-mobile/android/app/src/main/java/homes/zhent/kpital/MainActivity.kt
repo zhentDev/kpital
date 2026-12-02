@@ -14,6 +14,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
@@ -41,7 +43,31 @@ class MainActivity : Activity() {
     private lateinit var overallStatusBadge: TextView
     private lateinit var btnToggleSettings: Button
     private lateinit var collapsibleSettingsCard: LinearLayout
+    private lateinit var permissionAlertBanner: LinearLayout
+    private lateinit var permissionAlertText: TextView
+    private lateinit var permissionAlertActionBtn: Button
     private var isSettingsExpanded: Boolean = false
+    private val liveRefreshHandler = Handler(Looper.getMainLooper())
+    private var lastRenderedHistoryVersion: Long = -1L
+    private var lastRenderedConnected: Boolean = false
+    private val liveRefreshRunnable = object : Runnable {
+        override fun run() {
+            try {
+                if (KpitalNotificationListener.isConnected) {
+                    KpitalNotificationListener.scanActiveNow()
+                }
+                val currentVer = MovementHistoryManager.getHistoryVersion()
+                if (currentVer != lastRenderedHistoryVersion) {
+                    refreshHistoryUI()
+                }
+                if (KpitalNotificationListener.isConnected != lastRenderedConnected) {
+                    updatePermissionStatus()
+                }
+            } catch (_: Exception) {
+            }
+            liveRefreshHandler.postDelayed(this, 5000L)
+        }
+    }
 
     // Control de Pestañas Principales (Bancos vs Alertas de Bolsa)
     private var activeMainTab: String = "BANK" // "BANK" o "ALERTS"
@@ -141,6 +167,9 @@ class MainActivity : Activity() {
         // ─────────────────────────────────────────────────────────────────────────
         buildTopHeader(rootLayout)
 
+        // Banner de aviso proactivo (solo visible si falta algún permiso o se desconectó Android)
+        buildPermissionAlertBanner(rootLayout)
+
         // ─────────────────────────────────────────────────────────────────────────
         // 2. SECCIÓN COLAPSABLE: AJUSTES, PERMISOS Y SESIÓN (Accordion Card)
         // ─────────────────────────────────────────────────────────────────────────
@@ -236,6 +265,15 @@ class MainActivity : Activity() {
     }
 
     private fun handleOpenFromNotification(intent: Intent?) {
+        if (intent?.getBooleanExtra("OPEN_SETTINGS", false) == true) {
+            isSettingsExpanded = true
+            if (::collapsibleSettingsCard.isInitialized) {
+                collapsibleSettingsCard.visibility = View.VISIBLE
+            }
+            if (::btnToggleSettings.isInitialized) {
+                btnToggleSettings.text = "⚙️ Ajustes ▲"
+            }
+        }
         if (intent?.getStringExtra("OPEN_TAB") == "ALERTS") {
             switchMainTab("ALERTS")
             val ticker = intent.getStringExtra("ALERT_TICKER") ?: ""
@@ -254,6 +292,8 @@ class MainActivity : Activity() {
         KpitalNotificationListener.requestRebindIfDisconnected(this)
         updatePermissionStatus()
         refreshHistoryUI()
+        liveRefreshHandler.removeCallbacks(liveRefreshRunnable)
+        liveRefreshHandler.postDelayed(liveRefreshRunnable, 5000L)
         DebtAlertManager.scheduleDaily8PmAlarm(this)
         if (activeMainTab == "ALERTS") {
             StockAlertManager.fetchLiveAlertsAsync(this) { res ->
@@ -268,8 +308,14 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        liveRefreshHandler.removeCallbacks(liveRefreshRunnable)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        liveRefreshHandler.removeCallbacks(liveRefreshRunnable)
         KpitalNotificationListener.setOnConnectionChangeListener(null)
         StockAlertManager.stopPolling()
     }
@@ -355,6 +401,47 @@ class MainActivity : Activity() {
 
         headerLayout.addView(topRow)
         root.addView(headerLayout)
+    }
+
+    private fun buildPermissionAlertBanner(root: LinearLayout) {
+        permissionAlertBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 18, 24, 18)
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = 16f
+                setColor(Color.parseColor("#2a1e04"))
+                setStroke(2, Color.parseColor("#f59e0b"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 16)
+            }
+        }
+
+        permissionAlertText = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#fde68a"))
+            setPadding(0, 0, 0, 10)
+        }
+        permissionAlertBanner.addView(permissionAlertText)
+
+        permissionAlertActionBtn = Button(this).apply {
+            text = "⚡ Abrir permiso ahora"
+            textSize = 11f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#090d16"))
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#f59e0b"))
+            }
+            setPadding(20, 10, 20, 10)
+        }
+        permissionAlertBanner.addView(permissionAlertActionBtn)
+        root.addView(permissionAlertBanner)
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -911,6 +998,34 @@ class MainActivity : Activity() {
         }
         headerRow.addView(titleView)
 
+        // Botón Actualizar / Escanear barra de estado
+        val refreshHistoryBtn = Button(this).apply {
+            text = "🔄"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#38bdf8"))
+            background = GradientDrawable().apply {
+                cornerRadius = 14f
+                setColor(Color.parseColor("#0c2340"))
+                setStroke(1, Color.parseColor("#0284c7"))
+            }
+            setPadding(14, 8, 14, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 8, 0)
+            }
+            setOnClickListener {
+                val scanned = KpitalNotificationListener.scanActiveNow()
+                updatePermissionStatus()
+                refreshHistoryUI()
+                val msg = if (scanned >= 0) "🔄 Historial actualizado ($scanned notif. en barra)" else "🔄 Historial actualizado"
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        headerRow.addView(refreshHistoryBtn)
+
         // Botón de prueba/simulación
         val testBtn = Button(this).apply {
             text = "+ Simular"
@@ -1102,6 +1217,7 @@ class MainActivity : Activity() {
 
     private fun refreshHistoryUI() {
         if (!::historyContainer.isInitialized) return
+        lastRenderedHistoryVersion = MovementHistoryManager.getHistoryVersion()
 
         val allMovements = MovementHistoryManager.getMovements(this)
         val pendingCount = allMovements.count { it.status == MovementHistoryManager.STATUS_PENDING }
@@ -2639,6 +2755,43 @@ class MainActivity : Activity() {
 
         if (::diagnosticsTextView.isInitialized) {
             diagnosticsTextView.text = KpitalNotificationListener.getDiagnosticsText(this)
+        }
+        lastRenderedConnected = isBound
+
+        if (::permissionAlertBanner.isInitialized) {
+            when {
+                !notifEnabled -> {
+                    permissionAlertBanner.visibility = View.VISIBLE
+                    permissionAlertText.text = "⚠️ Acceso a notificaciones DESACTIVADO.\nSi acabas de actualizar en Android 15, ve primero a Info de la App → ⋮ → Permitir ajustes restringidos y luego activa Kpital Push Engine."
+                    permissionAlertActionBtn.text = "1. Activar Acceso a Notificaciones"
+                    permissionAlertActionBtn.setOnClickListener {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                }
+                !isBound -> {
+                    permissionAlertBanner.visibility = View.VISIBLE
+                    permissionAlertText.text = "🟡 Android aún no enlaza el servicio bancario (posible ahorro de batería o actualización reciente)."
+                    permissionAlertActionBtn.text = "🔄 Reconectar servicio"
+                    permissionAlertActionBtn.setOnClickListener {
+                        KpitalNotificationListener.requestRebindIfDisconnected(this, forceRebind = true)
+                        Toast.makeText(this, "Solicitando reconexión a Android...", Toast.LENGTH_SHORT).show()
+                        updatePermissionStatus()
+                    }
+                }
+                !overlayEnabled -> {
+                    permissionAlertBanner.visibility = View.VISIBLE
+                    permissionAlertText.text = "⚠️ Falta activar 'Ventana Emergente Automática' para mostrar el selector flotante al llegar un gasto."
+                    permissionAlertActionBtn.text = "2. Permitir Ventana Emergente"
+                    permissionAlertActionBtn.setOnClickListener {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        }
+                    }
+                }
+                else -> {
+                    permissionAlertBanner.visibility = View.GONE
+                }
+            }
         }
 
         val savedToken = prefs.getString("auth_token", "") ?: ""

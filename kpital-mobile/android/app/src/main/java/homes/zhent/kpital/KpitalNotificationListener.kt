@@ -128,9 +128,20 @@ class KpitalNotificationListener : NotificationListenerService() {
 
         /**
          * Verifica de forma confiable si el usuario otorgó el permiso de Acceso a Notificaciones.
+         * Prioriza la API oficial NotificationManager.isNotificationListenerAccessGranted (API 27+/Android 15).
          */
         fun isNotificationAccessGranted(context: Context): Boolean {
             val appCtx = context.applicationContext
+            val component = ComponentName(appCtx, KpitalNotificationListener::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                try {
+                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    if (nm != null && nm.isNotificationListenerAccessGranted(component)) {
+                        return true
+                    }
+                } catch (_: Exception) {
+                }
+            }
             try {
                 if (NotificationManagerCompat.getEnabledListenerPackages(appCtx).contains(appCtx.packageName)) {
                     return true
@@ -150,6 +161,72 @@ class KpitalNotificationListener : NotificationListenerService() {
                 }
             } catch (_: Exception) {
                 false
+            }
+        }
+
+        /**
+         * Avisa proactivamente al usuario con una notificación local si Android revocó
+         * o desconectó el servicio de lectura de notificaciones (ej. tras actualizar APK en Android 15).
+         */
+        fun alertIfListenerUnavailable(context: Context, reason: String = "check", bypassThrottle: Boolean = false) {
+            val appCtx = context.applicationContext
+            try {
+                val notifGranted = isNotificationAccessGranted(appCtx)
+                if (notifGranted && isConnected) return
+
+                val prefs = appCtx.getSharedPreferences("kpital_mobile_prefs", Context.MODE_PRIVATE)
+                val now = System.currentTimeMillis()
+                val lastAlert = prefs.getLong("last_listener_warning_ms", 0L)
+                if (!bypassThrottle && (now - lastAlert) < 4 * 60 * 60 * 1000L) {
+                    return
+                }
+                prefs.edit().putLong("last_listener_warning_ms", now).apply()
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                        val channel = NotificationChannel(
+                            CHANNEL_ID,
+                            "Alertas de Movimientos Bancarios",
+                            NotificationManager.IMPORTANCE_HIGH
+                        )
+                        nm.createNotificationChannel(channel)
+                    }
+                }
+
+                val openIntent = Intent(appCtx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("OPEN_SETTINGS", true)
+                }
+                val pi = PendingIntent.getActivity(
+                    appCtx,
+                    9091,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val title = "⚠️ Kpital dejó de leer notificaciones"
+                val body = if (!notifGranted) {
+                    "Android desactivó 'Acceso a notificaciones' tras actualizar ($reason). Toca aquí para reactivarlo."
+                } else {
+                    "El motor bancario se desconectó en segundo plano ($reason). Toca aquí para reconectar."
+                }
+
+                val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(9091, notif)
+                recordDiag("⚠️ Aviso enviado al usuario ($reason)")
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo emitir alerta de desconexión: ${e.message}")
             }
         }
 
@@ -417,6 +494,18 @@ class KpitalNotificationListener : NotificationListenerService() {
         recordDiag("🔴 onListenerDisconnected()")
         Log.w(TAG, "🔴 KpitalNotificationListener desconectado por Android OS")
         notifyConnectionChanged(false)
+
+        val appCtx = applicationContext
+        mainHandler.postDelayed({
+            if (!isConnected) {
+                requestRebindIfDisconnected(appCtx, forceRebind = true)
+                mainHandler.postDelayed({
+                    if (!isConnected) {
+                        alertIfListenerUnavailable(appCtx, reason = "desconexión OS")
+                    }
+                }, 5000L)
+            }
+        }, 12000L)
     }
 
     /**

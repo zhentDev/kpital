@@ -3,6 +3,8 @@ package homes.zhent.kpital
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 
 /**
@@ -30,6 +32,14 @@ class DebtEveningReminderReceiver : BroadcastReceiver() {
                 Log.i(TAG, "Sistema reiniciado o APK actualizado ($action). Reconectando KpitalNotificationListener y alarma 8PM...")
                 KpitalNotificationListener.requestRebindIfDisconnected(appContext, forceRebind = true)
                 DebtAlertManager.scheduleDaily8PmAlarm(appContext)
+                val isPkgUpdate = (action == Intent.ACTION_MY_PACKAGE_REPLACED)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    KpitalNotificationListener.alertIfListenerUnavailable(
+                        appContext,
+                        reason = if (isPkgUpdate) "actualización APK" else "reinicio",
+                        bypassThrottle = isPkgUpdate
+                    )
+                }, 4000L)
             }
 
             DebtAlertManager.ACTION_DEBT_EVENING_REMINDER -> {
