@@ -2267,6 +2267,28 @@ export default function ExpensesLogSection({
                         >
                           <span>🏷️</span> Asignar Movimiento
                         </button>
+                        {!item.isIncome && item.itemType !== "income" && item.itemType !== "card_payment" && creditCards.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAssignModalItem({
+                                ...item,
+                                _initialAssignTab: "credit_card",
+                                _initialCardMode: "payoff",
+                              })
+                            }
+                            className="expense-action-pill"
+                            style={{
+                              background: isLight ? "rgba(16, 185, 129, 0.1)" : "rgba(16, 185, 129, 0.14)",
+                              color: isLight ? "#047857" : "#34d399",
+                              border: isLight ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(16, 185, 129, 0.3)",
+                              fontWeight: 700,
+                            }}
+                            title="Asignar este movimiento como Pago / Abono a Tarjeta de Crédito (libera cupo sin duplicar gasto)"
+                          >
+                            <span>💳</span> Pago Tarjeta
+                          </button>
+                        )}
                         {!item.isIncome && item.itemType !== "income" && onReclassifyMovement && (
                           <button
                             type="button"

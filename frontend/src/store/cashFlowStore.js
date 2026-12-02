@@ -1804,6 +1804,30 @@ export const useCashFlowStore = create(
         if (!targetCard) return;
 
         const amount = Number(expense.amount) || 0;
+        const expDate = expense.date || new Date().toISOString().split("T")[0];
+        const nextDeletedExpenseIds = Array.from(new Set([...(state.deletedExpenseIds || []), expenseId]));
+
+        // Prevent double-counting if this exact card payment was already registered (e.g. from Kpital Mobile)
+        const alreadyRegisteredPayment = (state.creditCardPayments || []).find(
+          (p) =>
+            p.cardId === targetCardId &&
+            Math.abs((Number(p.amount) || 0) - amount) < 1 &&
+            p.date === expDate
+        );
+
+        // 2. Remove from expensesLog so living expenses and Nómina are not double-deducted
+        const filteredExpenses = (state.expensesLog || []).filter((e) => e.id !== expenseId);
+
+        if (alreadyRegisteredPayment) {
+          set({
+            expensesLog: filteredExpenses,
+            deletedExpenseIds: nextDeletedExpenseIds,
+          });
+          get().syncStateWithBackend();
+          deleteExpenseApi(expenseId).catch(() => {});
+          toast.success(`Pago ya registrado en ${targetCard.name}. Se eliminó el movimiento duplicado ✅`, { icon: "💳" });
+          return;
+        }
 
         // 1. Liberate Credit Card quota
         const updatedCards = (state.creditCards || []).map((c) => {
@@ -1819,9 +1843,6 @@ export const useCashFlowStore = create(
           return c;
         });
 
-        // 2. Remove from expensesLog so living expenses are not distorted
-        const filteredExpenses = (state.expensesLog || []).filter((e) => e.id !== expenseId);
-
         // 3. Insert into creditCardPayments
         const paymentRecord = {
           id: `pay_conv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -1830,7 +1851,8 @@ export const useCashFlowStore = create(
           cardName: targetCard.name,
           amount: amount,
           currency: expense.currency || state.currency,
-          date: expense.date || new Date().toISOString().split("T")[0],
+          date: expDate,
+          time: expense.time || null,
           description: `Pago ${targetCard.name} (Asignado manualmente)`,
           sourceType: expense.paymentSource?.type || "payroll",
           sourceAccountId: expense.paymentSource?.targetId || null,
@@ -1844,10 +1866,12 @@ export const useCashFlowStore = create(
         set({
           creditCards: updatedCards,
           expensesLog: filteredExpenses,
+          deletedExpenseIds: nextDeletedExpenseIds,
           creditCardPayments: updatedPayments,
         });
 
         get().syncStateWithBackend();
+        deleteExpenseApi(expenseId).catch(() => {});
         toast.success(`¡Pago asignado a ${targetCard.name}! Cupo liberado exitosamente 🎉`, { icon: "💳" });
       },
 

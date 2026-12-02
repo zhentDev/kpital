@@ -24,13 +24,25 @@ export default function AssignMovementModal({
   const { theme } = useTheme();
   const isLight = theme === "light";
 
+  const descLowerInitial = (movement?.description || "").toLowerCase();
+  const isCardPayoffInitial = Boolean(
+    movement?._initialAssignTab === "credit_card" ||
+    movement?._initialCardMode === "payoff" ||
+    ((descLowerInitial.includes("pago") || descLowerInitial.includes("abono") || descLowerInitial.includes("pagaste")) &&
+      (descLowerInitial.includes("rappi") ||
+        descLowerInitial.includes("tarjeta") ||
+        descLowerInitial.includes("visa") ||
+        descLowerInitial.includes("mastercard") ||
+        descLowerInitial.includes("davivienda")))
+  );
+
   const isCardMovementInitial = Boolean(
     movement?.isPayment ||
     movement?.cardId ||
     movement?.itemType === "card_payment" ||
-    movement?.description?.toLowerCase().includes("rappi") ||
-    movement?.description?.toLowerCase().includes("tarjeta") ||
-    movement?.description?.toLowerCase().includes("credito") ||
+    descLowerInitial.includes("rappi") ||
+    descLowerInitial.includes("tarjeta") ||
+    descLowerInitial.includes("credito") ||
     movement?.budgetItemType === "split_distribution"
   );
 
@@ -45,8 +57,12 @@ export default function AssignMovementModal({
   );
 
   const [activeTab, setActiveTab] = useState(
-    isDebtMovementInitial
+    movement?._initialAssignTab
+      ? movement._initialAssignTab
+      : isDebtMovementInitial
       ? "debt"
+      : isCardPayoffInitial && !movement?.isPayment && movement?.itemType !== "card_payment"
+      ? "credit_card"
       : isCardMovementInitial
       ? "multi_envelope"
       : "budget_envelope"
@@ -119,9 +135,20 @@ export default function AssignMovementModal({
     debtType: isIncoming ? "receivable" : "payable",
   }));
   const [alreadyRegisteredInDebt, setAlreadyRegisteredInDebt] = useState(false);
-  const [selectedCardId, setSelectedCardId] = useState(creditCards[0]?.id || "");
+  const [selectedCardId, setSelectedCardId] = useState(() => {
+    if (movement?.cardId) return movement.cardId;
+    if (descLowerInitial.includes("rappi") || descLowerInitial.includes("visa") || descLowerInitial.includes("davivienda")) {
+      const rappiCard = (creditCards || []).find((c) => c.id === "cc_rappi" || (c.name || "").toLowerCase().includes("rappi"));
+      if (rappiCard) return rappiCard.id;
+    }
+    if (descLowerInitial.includes("nu") || descLowerInitial.includes("mastercard")) {
+      const nuCard = (creditCards || []).find((c) => c.id === "cc_nu" || (c.name || "").toLowerCase().includes("nu"));
+      if (nuCard) return nuCard.id;
+    }
+    return creditCards[0]?.id || "";
+  });
   const [selectedDestAccountId, setSelectedDestAccountId] = useState(movement?.destinationAccountId || "");
-  const [cardActionMode, setCardActionMode] = useState("purchase"); // "purchase" | "payoff"
+  const [cardActionMode, setCardActionMode] = useState(isCardPayoffInitial ? "payoff" : "purchase"); // "purchase" | "payoff"
   const [selectedSourceAccountKey, setSelectedSourceAccountKey] = useState(() => {
     if (movement?.paymentSource?.type === "credit_card") {
       return `card_${movement?.paymentSource?.targetId || ""}`;
@@ -3630,12 +3657,25 @@ export default function AssignMovementModal({
                     </div>
 
                     <div style={{ textAlign: "right" }}>
-                      <span style={{ fontSize: "0.7rem", color: "#10b981", display: "block", fontWeight: 600 }}>
-                        Liberará cupo (+{formatMoney(Math.min(currentUsed, movementAmount), currency)})
-                      </span>
-                      <span style={{ fontSize: "0.78rem", color: "var(--text-primary)", fontWeight: 700 }}>
-                        Nueva deuda: {formatMoney(newUsed, currency)}
-                      </span>
+                      {cardActionMode === "payoff" ? (
+                        <>
+                          <span style={{ fontSize: "0.7rem", color: "#10b981", display: "block", fontWeight: 600 }}>
+                            Liberará cupo (+{formatMoney(Math.min(currentUsed, movementAmount), currency)})
+                          </span>
+                          <span style={{ fontSize: "0.78rem", color: "var(--text-primary)", fontWeight: 700 }}>
+                            Nueva deuda: {formatMoney(newUsed, currency)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span style={{ fontSize: "0.7rem", color: "#f43f5e", display: "block", fontWeight: 600 }}>
+                            Sumará a deuda (+{formatMoney(movementAmount, currency)})
+                          </span>
+                          <span style={{ fontSize: "0.78rem", color: "var(--text-primary)", fontWeight: 700 }}>
+                            Nueva deuda: {formatMoney(currentUsed + movementAmount, currency)}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
