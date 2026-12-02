@@ -733,16 +733,16 @@ export default function PillarBreakdownCard({
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.74rem", color: "#94a3b8", marginBottom: 4, flexWrap: "wrap", gap: 4 }}>
                       <span>
                         {type === "wealth" ? "Aportado / Invertido Real: " : "Gastado Personal: "}
-                        <strong style={{ color: type === "wealth" ? (spentAmount >= Number(itemAmt) && Number(itemAmt) > 0 ? "#10b981" : spentAmount > 0 ? "#38bdf8" : "var(--text-primary)") : isOverBudget ? "#f43f5e" : "var(--text-primary)" }}>
+                        <strong style={{ color: isOverBudget ? "#f43f5e" : type === "wealth" ? (spentAmount >= Number(itemAmt) && Number(itemAmt) > 0 ? "#10b981" : spentAmount > 0 ? "#38bdf8" : "var(--text-primary)") : "var(--text-primary)" }}>
                           {formatMoney(spentAmount, currency)}
                         </strong>
                       </span>
                       <span>
                         {type === "wealth" ? (
-                          spentAmount > Number(itemAmt) && Number(itemAmt) > 0 ? (
-                            <span style={{ color: "#10b981", fontWeight: 700 }}>
-                              🚀 Meta Superada (+{Math.round((spentAmount / Number(itemAmt) - 1) * 100)}%)
-                            </span>
+                          isOverBudget ? (
+                            <strong style={{ color: "#f43f5e" }}>
+                              🚨 Sobregirado (+{Math.round((spentAmount / Number(itemAmt) - 1) * 100)}%)
+                            </strong>
                           ) : spentAmount >= Number(itemAmt) && Number(itemAmt) > 0 ? (
                             <span style={{ color: "#10b981", fontWeight: 700 }}>✅ Meta Cumplida 100%</span>
                           ) : (

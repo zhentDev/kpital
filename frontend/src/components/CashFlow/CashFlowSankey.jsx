@@ -525,13 +525,13 @@ export default function CashFlowSankey({
           liquidColorStart = isLight ? "rgba(16, 185, 129, 0.38)" : "rgba(16, 185, 129, 0.48)";
           liquidColorEnd = isLight ? "rgba(5, 150, 105, 0.18)" : "rgba(0, 245, 160, 0.26)";
         } else if (spent > budgeted) {
-          statusLabel = `🚀 +${Math.round((spent / budgeted - 1) * 100)}%`;
-          statusColor = isLight ? "#047857" : "#10b981";
-          statusBg = isLight ? "rgba(16, 185, 129, 0.26)" : "rgba(16, 185, 129, 0.32)";
-          isPaid = true;
-          dynamicNodeColor = isLight ? "#059669" : "#00f5a0";
-          liquidColorStart = isLight ? "rgba(16, 185, 129, 0.45)" : "rgba(16, 185, 129, 0.55)";
-          liquidColorEnd = isLight ? "rgba(5, 150, 105, 0.22)" : "rgba(52, 211, 153, 0.28)";
+          statusLabel = `🚨 +${Math.round((spent / budgeted - 1) * 100)}%`;
+          statusColor = isLight ? "#e11d48" : "#ff2a5f";
+          statusBg = isLight ? "rgba(225, 29, 72, 0.16)" : "rgba(255, 42, 95, 0.24)";
+          isExceeded = true;
+          dynamicNodeColor = isLight ? "#e11d48" : "#ff2a5f";
+          liquidColorStart = isLight ? "rgba(244, 63, 94, 0.34)" : "rgba(255, 42, 95, 0.48)";
+          liquidColorEnd = isLight ? "rgba(225, 29, 72, 0.16)" : "rgba(244, 63, 94, 0.24)";
         } else {
           statusLabel = `⚡ ${progressPct.toFixed(0)}%`;
           statusColor = isLight ? "#059669" : "#34d399";
@@ -1797,9 +1797,9 @@ export default function CashFlowSankey({
                 </div>
               )}
               <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: 4 }}>
-                {hoveredItem.pillarType === "wealth" && (hoveredItem.spent || 0) > (hoveredItem.amount || 0) ? (
+                {hoveredItem.isExceeded || (hoveredItem.remaining || 0) < 0 ? (
                   <>
-                    🚀 Extra Invertido: <strong style={{ color: "#10b981" }}>+{formatAmount((hoveredItem.spent || 0) - (hoveredItem.amount || 0), currency)}</strong>
+                    🚨 Sobregiro sobre presupuesto: <strong style={{ color: isLight ? "#e11d48" : "#ff2a5f" }}>-{formatAmount(Math.abs((hoveredItem.spent || 0) - (hoveredItem.amount || 0)), currency)}</strong>
                   </>
                 ) : (
                   <>
