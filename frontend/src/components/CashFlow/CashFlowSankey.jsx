@@ -248,7 +248,7 @@ export default function CashFlowSankey({
         id: "loan_receivable",
         name: "Préstamos (Por Cobrar)",
         icon: "🤝",
-        amount: totalLoansPending > 0 ? totalLoansPending : totalLoansGross,
+        amount: totalLoansPending,
         totalLoansGross,
         totalLoansPending,
         totalLoansRepaid,
@@ -270,13 +270,11 @@ export default function CashFlowSankey({
         pillarType: "loans",
         color: isLight ? "#059669" : "#10b981",
       },
-    ].filter(
-      (d) =>
-        d.amount > 0 ||
-        d.isDynamicHormiga ||
-        (d.isDynamicLoan && (totalLoansPending > 0 || totalLoansGross > 0)) ||
-        (d.isDynamicDebtPaid && (totalLoansRepaid > 0 || totalLoansGross > 0))
-    );
+    ].filter((d) => {
+      if (d.isDynamicLoan) return totalLoansPending > 0;
+      if (d.isDynamicDebtPaid) return totalLoansRepaid > 0;
+      return d.amount > 0 || d.isDynamicHormiga;
+    });
 
     const destCount = Math.max(1, validDestinations.length);
     const destNodeH = 60;
