@@ -3866,8 +3866,14 @@ export default function DynamicStrategyView({
           >
             {(() => {
               const { perRebalance: originsByDate } = buildRebalanceTickerOrigins(rebalances);
-              return rebalances.map((reb, idx) => {
-              const isCurrent = idx === rebalances.length - 1;
+              const sortedDesc = [...rebalances].sort((a, b) =>
+                normalizePeriodDate(b.rebalance_date || b.date).localeCompare(
+                  normalizePeriodDate(a.rebalance_date || a.date)
+                )
+              );
+              return sortedDesc.map((reb, idx) => {
+              const isCurrent = idx === 0;
+              const isInitial = idx === sortedDesc.length - 1;
               const isAct = reb.isActive ?? reb.is_active ?? true;
               const subs = reb.substitutes || {};
               const rebKey = normalizePeriodDate(reb.rebalance_date || reb.date);
@@ -3984,7 +3990,7 @@ export default function DynamicStrategyView({
                             }}
                           >
                             {formatPeriodShortLabel(rebKey)}
-                            {idx > 0 && newCount > 0 ? ` · +${newCount} nuevas` : idx === 0 ? " · Inicial" : ""}
+                            {!isInitial && newCount > 0 ? ` · +${newCount} nuevas` : isInitial ? " · Inicial" : ""}
                           </span>
                           <button
                             type="button"
@@ -4145,7 +4151,7 @@ export default function DynamicStrategyView({
                             }}
                           />
                           <strong>{t}</strong>
-                          {isNewHere && idx > 0 && !sub && (
+                          {isNewHere && !isInitial && !sub && (
                             <span style={{ fontSize: "0.58rem", fontWeight: 800, opacity: 0.9 }}>
                               NEW
                             </span>

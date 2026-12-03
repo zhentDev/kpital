@@ -458,8 +458,15 @@ export default function RebalanceManager({ onRefresh }) {
                 overflowY: "auto",
               }}
             >
-              {rebalances.map((r, idx) => {
-                const isLatest = idx === rebalances.length - 1;
+              {[...rebalances]
+                .sort((a, b) =>
+                  normalizePeriodDate(b.date || b.rebalance_date).localeCompare(
+                    normalizePeriodDate(a.date || a.rebalance_date)
+                  )
+                )
+                .map((r, idx, arr) => {
+                const isLatest = idx === 0;
+                const isInitial = idx === arr.length - 1;
                 const isAct = r.isActive ?? r.is_active ?? true;
                 const subs = r.substitutes || {};
                 const rebKey = normalizePeriodDate(r.date || r.rebalance_date);
@@ -516,7 +523,7 @@ export default function RebalanceManager({ onRefresh }) {
                           }}
                         >
                           {formatPeriodShortLabel(rebKey)}
-                          {idx > 0 && newCount > 0 ? ` · +${newCount} nuevas` : idx === 0 ? " · Inicial" : ""}
+                          {!isInitial && newCount > 0 ? ` · +${newCount} nuevas` : isInitial ? " · Inicial" : ""}
                         </span>
                         {isLatest && (
                           <span
@@ -626,7 +633,7 @@ export default function RebalanceManager({ onRefresh }) {
                                 }}
                               />
                               <strong>{t}</strong>
-                              {isNewHere && idx > 0 && !sub && (
+                              {isNewHere && !isInitial && !sub && (
                                 <span style={{ fontSize: "0.58rem", fontWeight: 800, opacity: 0.9 }}>
                                   NEW
                                 </span>
