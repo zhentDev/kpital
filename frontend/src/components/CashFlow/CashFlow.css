@@ -1100,6 +1100,60 @@
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
 }
 
+.expense-log-table-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.expense-log-scroll-viewport {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  padding-bottom: 6px;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.expense-log-scroll-viewport::-webkit-scrollbar {
+  width: 7px;
+}
+
+.expense-log-scroll-viewport::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 999px;
+}
+
+.expense-log-scroll-viewport::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+.expense-log-scroll-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+[data-theme="light"] .expense-log-scroll-viewport {
+  scrollbar-color: rgba(100, 116, 139, 0.32) rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .expense-log-scroll-viewport::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .expense-log-scroll-viewport::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.32);
+}
+
+[data-theme="light"] .expense-log-scroll-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.52);
+}
+
 .expense-th-date,
 .expense-th-desc,
 .expense-th-cat,

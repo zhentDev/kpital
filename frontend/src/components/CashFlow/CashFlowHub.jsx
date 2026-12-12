@@ -3414,6 +3414,12 @@ export default function CashFlowHub() {
         editTransaction={expenseToEdit}
         onSaveExpenseTransaction={handleSaveExpenseWithSync}
         onUpdateExpenseTransaction={handleUpdateExpenseWithSync}
+        onSaveCardPayment={(paymentData, sourceExpenseId) => {
+          if (sourceExpenseId) {
+            handleDeleteExpenseWithSync(sourceExpenseId);
+          }
+          addCreditCardPayment(paymentData);
+        }}
       />
 
       {/* ── 17. Credit Card Debt Payment & Quota Liberation Modal ───── */}

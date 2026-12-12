@@ -38,13 +38,21 @@ export default function ExpenseTransactionModal({
   editTransaction = null,
   onSaveExpenseTransaction,
   onUpdateExpenseTransaction,
+  onSaveCardPayment,
 }) {
   const { theme } = useTheme();
   const isLight = theme === "light";
   const currentPeriod = activePeriod || getCurrentPeriod();
 
-  // Mode: "expense" (salida) vs "income" (entrada)
+  // Mode: "expense" (salida) vs "income" (entrada) vs "card_payment" (pago de tarjeta)
   const [movementNature, setMovementNature] = useState("expense");
+
+  // Credit Card Payment Fields
+  const [cardPayTargetId, setCardPayTargetId] = useState(
+    () => creditCards.find((c) => Number(c.usedLimit) > 0)?.id || creditCards[0]?.id || ""
+  );
+  const [cardPaySourceType, setCardPaySourceType] = useState("payroll"); // "payroll" | "fixed_pocket" | "cash"
+  const [cardPayPocketId, setCardPayPocketId] = useState(fixedIncomeAccounts[0]?.id || "");
 
   // Income Fields
   const [incomeCategory, setIncomeCategory] = useState("transfer");
@@ -241,6 +249,11 @@ export default function ExpenseTransactionModal({
         setSelectedBudgetItemId("");
         setAmount(0);
         setDescription("");
+        setCardPayTargetId(
+          creditCards.find((c) => Number(c.usedLimit) > 0)?.id || creditCards[0]?.id || ""
+        );
+        setCardPaySourceType("payroll");
+        setCardPayPocketId(fixedIncomeAccounts[0]?.id || "");
       }
     }
   }, [isOpen, editTransaction]);
@@ -377,7 +390,57 @@ export default function ExpenseTransactionModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!description.trim() || Number(amount) <= 0) return;
+    if (Number(amount) <= 0) return;
+
+    if (movementNature === "card_payment") {
+      // 💳 CREDIT CARD PAYMENT (Pago / Abono a Tarjeta de Crédito)
+      const targetCard = creditCards.find((c) => c.id === cardPayTargetId) || creditCards[0];
+      if (!targetCard) return;
+
+      let sourceName = payrollAccount.name || "Cuenta Nu Débito (Nómina)";
+      let sourceAccountId = payrollAccount.id || "acc_nu_debito";
+      if (cardPaySourceType === "fixed_pocket") {
+        const pocket = fixedIncomeAccounts.find((a) => a.id === cardPayPocketId) || fixedIncomeAccounts[0];
+        sourceName = pocket ? pocket.name : "Cuenta de Ahorro";
+        sourceAccountId = pocket ? pocket.id : null;
+      } else if (cardPaySourceType === "cash") {
+        const cashAcc = fixedIncomeAccounts.find(
+          (a) =>
+            a.accountCategory === "cash" ||
+            (a.name || "").toLowerCase().includes("efectivo") ||
+            (a.name || "").toLowerCase().includes("billetera")
+        );
+        sourceName = cashAcc ? cashAcc.name : "Efectivo (Billetera)";
+        sourceAccountId = cashAcc ? cashAcc.id : "acc_cash_wallet";
+      }
+
+      const paymentData = {
+        id: `pay_${Date.now()}`,
+        cardId: targetCard.id,
+        cardName: targetCard.name,
+        amount: Number(amount),
+        currency,
+        date,
+        time: time ? (time.length === 5 ? `${time}:00` : time) : null,
+        period: editTransaction?.period || currentPeriod,
+        sourceType: cardPaySourceType,
+        sourceAccountId,
+        sourceAccount: sourceName,
+        sourceAccountName: sourceName,
+        budgetDeductions: [],
+        description: description.trim() || `Pago ${targetCard.name}`,
+        notes: description.trim() || `Pago ${targetCard.name}`,
+        createdAt: editTransaction?.createdAt || new Date().toISOString(),
+      };
+
+      if (onSaveCardPayment) {
+        onSaveCardPayment(paymentData, editTransaction?.id || null);
+      }
+      onClose();
+      return;
+    }
+
+    if (!description.trim()) return;
 
     if (movementNature === "income") {
       // 📥 INCOMING MONEY (Income / Abono)
@@ -558,7 +621,9 @@ export default function ExpenseTransactionModal({
         <div className="cashflow-modal-header" style={{ paddingBottom: 10 }}>
           <h3 className="cashflow-modal-title">
             <span>
-              {movementNature === "income"
+              {movementNature === "card_payment"
+                ? "💳"
+                : movementNature === "income"
                 ? "📥"
                 : editTransaction
                 ? "✏️"
@@ -566,7 +631,11 @@ export default function ExpenseTransactionModal({
                 ? "💎"
                 : "💸"}
             </span>{" "}
-            {movementNature === "income"
+            {movementNature === "card_payment"
+              ? editTransaction
+                ? "Convertir a Pago de Tarjeta"
+                : "Registrar Pago / Abono a Tarjeta"
+              : movementNature === "income"
               ? editTransaction
                 ? "Editar Ingreso / Transferencia"
                 : "Registrar Ingreso / Abono de Dinero"
@@ -581,12 +650,12 @@ export default function ExpenseTransactionModal({
           </button>
         </div>
 
-        {/* Dual Mode Toggle (Gasto vs Ingreso) — Disponible tanto al crear como al editar */}
+        {/* Mode Toggle (Gasto vs Ingreso vs Pago Tarjeta) — Disponible tanto al crear como al editar */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 8,
+            gridTemplateColumns: creditCards.length > 0 && onSaveCardPayment ? "1fr 1fr 1fr" : "1fr 1fr",
+            gap: 6,
             marginTop: 6,
             marginBottom: 12,
             padding: 4,
@@ -608,9 +677,9 @@ export default function ExpenseTransactionModal({
               alignItems: "center",
               justifyContent: "center",
               gap: 6,
-              padding: "8px 12px",
+              padding: "8px 10px",
               borderRadius: "9px",
-              fontSize: "0.82rem",
+              fontSize: "0.8rem",
               fontWeight: movementNature === "expense" ? 700 : 500,
               cursor: "pointer",
               transition: "all 0.15s ease",
@@ -657,9 +726,9 @@ export default function ExpenseTransactionModal({
               alignItems: "center",
               justifyContent: "center",
               gap: 6,
-              padding: "8px 12px",
+              padding: "8px 10px",
               borderRadius: "9px",
-              fontSize: "0.82rem",
+              fontSize: "0.8rem",
               fontWeight: movementNature === "income" ? 700 : 500,
               cursor: "pointer",
               transition: "all 0.15s ease",
@@ -691,10 +760,69 @@ export default function ExpenseTransactionModal({
           >
             <span>📥</span> Ingreso / Entrada
           </button>
+
+          {creditCards.length > 0 && onSaveCardPayment && (
+            <button
+              type="button"
+              onClick={() => {
+                setMovementNature("card_payment");
+                const chosen =
+                  creditCards.find((c) => c.id === cardPayTargetId) ||
+                  creditCards.find((c) => Number(c.usedLimit) > 0) ||
+                  creditCards[0];
+                if (chosen) {
+                  setCardPayTargetId(chosen.id);
+                  if (!description.trim() || (!editTransaction && budgetItems.some((b) => b.name === description))) {
+                    setDescription(`Pago ${chosen.name}`);
+                  }
+                }
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                padding: "8px 10px",
+                borderRadius: "9px",
+                fontSize: "0.8rem",
+                fontWeight: movementNature === "card_payment" ? 700 : 500,
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+                background:
+                  movementNature === "card_payment"
+                    ? isLight
+                      ? "#ffffff"
+                      : "rgba(99, 102, 241, 0.24)"
+                    : "transparent",
+                border:
+                  movementNature === "card_payment"
+                    ? isLight
+                      ? "1px solid rgba(79, 70, 229, 0.45)"
+                      : "1px solid rgba(129, 140, 248, 0.55)"
+                    : "none",
+                color:
+                  movementNature === "card_payment"
+                    ? isLight
+                      ? "#4338ca"
+                      : "#c7d2fe"
+                    : isLight
+                    ? "#64748b"
+                    : "#94a3b8",
+                boxShadow:
+                  movementNature === "card_payment" && isLight
+                    ? "0 2px 6px rgba(79, 70, 229, 0.14)"
+                    : "none",
+              }}
+            >
+              <span>💳</span> Pago Tarjeta
+            </button>
+          )}
         </div>
 
         <p style={{ fontSize: "0.78rem", color: isLight ? "#475569" : "#94a3b8", marginTop: 2, marginBottom: 12 }}>
-          {movementNature === "income"
+          {movementNature === "card_payment"
+            ? "Registra un pago o abono a tu tarjeta de crédito: descuenta de tu cuenta origen y libera cupo en la tarjeta sin duplicar gastos en tus rubros."
+            : movementNature === "income"
             ? "Registra dinero que entró a una de tus cuentas (RappiCuenta, Nu, Nequi, etc.) y actualiza su saldo en Renta Fija en tiempo real."
             : isWealthItem
             ? "Indica de qué cuenta salió la plata para tu CDT, cuenta de ahorro o inversión (ej. Nómina Nu) para descontarla de tu saldo líquido disponible."
@@ -702,8 +830,155 @@ export default function ExpenseTransactionModal({
         </p>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {/* INCOME MODE FORM FIELDS */}
-          {movementNature === "income" ? (
+          {/* CREDIT CARD PAYMENT MODE FORM FIELDS */}
+          {movementNature === "card_payment" ? (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+                background: isLight ? "rgba(79, 70, 229, 0.05)" : "rgba(99, 102, 241, 0.1)",
+                padding: "12px 14px",
+                borderRadius: "12px",
+                border: isLight ? "1px solid rgba(79, 70, 229, 0.22)" : "1px solid rgba(129, 140, 248, 0.28)",
+              }}
+            >
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+                  <label style={{ fontSize: "0.76rem", color: isLight ? "#3730a3" : "#c7d2fe", fontWeight: 700 }}>
+                    💳 ¿Qué tarjeta de crédito estás pagando?
+                  </label>
+                  {(() => {
+                    const selCard = creditCards.find((c) => c.id === cardPayTargetId) || creditCards[0];
+                    const debtVal = Number(selCard?.usedLimit) || 0;
+                    if (debtVal <= 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setAmount(debtVal)}
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          background: isLight ? "rgba(79, 70, 229, 0.12)" : "rgba(129, 140, 248, 0.2)",
+                          color: isLight ? "#4338ca" : "#e0e7ff",
+                          border: isLight ? "1px solid rgba(79, 70, 229, 0.32)" : "1px solid rgba(129, 140, 248, 0.4)",
+                        }}
+                      >
+                        Usar deuda total ({formatMoney(debtVal, currency)})
+                      </button>
+                    );
+                  })()}
+                </div>
+                <select
+                  value={cardPayTargetId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setCardPayTargetId(nextId);
+                    const nextCard = creditCards.find((c) => c.id === nextId);
+                    if (nextCard && (!description.trim() || description.startsWith("Pago "))) {
+                      setDescription(`Pago ${nextCard.name}`);
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    background: isLight ? "#ffffff" : "rgba(0, 0, 0, 0.5)",
+                    border: isLight ? "1px solid rgba(0, 0, 0, 0.15)" : "1px solid rgba(255, 255, 255, 0.12)",
+                    borderRadius: "8px",
+                    padding: "8px 12px",
+                    color: isLight ? "#0f172a" : "#f8fafc",
+                    fontSize: "0.84rem",
+                    fontWeight: 600,
+                  }}
+                >
+                  {creditCards.map((card) => (
+                    <option key={card.id} value={card.id}>
+                      💳 {card.name} (Deuda actual: {formatMoney(card.usedLimit || 0, currency)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "0.76rem", color: isLight ? "#3730a3" : "#c7d2fe", marginBottom: 6, fontWeight: 700 }}>
+                  🏦 ¿Desde qué cuenta salió el pago?
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                  {[
+                    { id: "payroll", label: `🏦 ${payrollAccount.name?.split(" ")[0] || "Nómina"}` },
+                    { id: "fixed_pocket", label: "💎 Cuenta Ahorro" },
+                    { id: "cash", label: "💵 Efectivo" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCardPaySourceType(opt.id)}
+                      style={{
+                        padding: "6px 8px",
+                        borderRadius: "8px",
+                        fontSize: "0.74rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        background:
+                          cardPaySourceType === opt.id
+                            ? isLight
+                              ? "rgba(79, 70, 229, 0.14)"
+                              : "rgba(129, 140, 248, 0.25)"
+                            : isLight
+                            ? "#ffffff"
+                            : "rgba(255, 255, 255, 0.04)",
+                        border:
+                          cardPaySourceType === opt.id
+                            ? isLight
+                              ? "1px solid #4f46e5"
+                              : "1px solid #818cf8"
+                            : isLight
+                            ? "1px solid rgba(0, 0, 0, 0.12)"
+                            : "1px solid rgba(255, 255, 255, 0.08)",
+                        color:
+                          cardPaySourceType === opt.id
+                            ? isLight
+                              ? "#4338ca"
+                              : "#e0e7ff"
+                            : isLight
+                            ? "#475569"
+                            : "#94a3b8",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {cardPaySourceType === "fixed_pocket" && fixedIncomeAccounts.length > 0 && (
+                  <select
+                    value={cardPayPocketId}
+                    onChange={(e) => setCardPayPocketId(e.target.value)}
+                    style={{
+                      width: "100%",
+                      marginTop: 8,
+                      boxSizing: "border-box",
+                      background: isLight ? "#ffffff" : "rgba(0, 0, 0, 0.5)",
+                      border: isLight ? "1px solid rgba(0, 0, 0, 0.15)" : "1px solid rgba(255, 255, 255, 0.12)",
+                      borderRadius: "8px",
+                      padding: "7px 10px",
+                      color: isLight ? "#0f172a" : "#f8fafc",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    {fixedIncomeAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ({formatMoney(acc.balance || 0, currency)})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+          ) : movementNature === "income" ? (
             <>
               {/* Category Selector */}
               <div>
@@ -838,7 +1113,9 @@ export default function ExpenseTransactionModal({
           {/* Description */}
           <div>
             <label style={{ display: "block", fontSize: "0.76rem", color: isLight ? "#334155" : "#94a3b8", marginBottom: 5, fontWeight: 600 }}>
-              {movementNature === "income"
+              {movementNature === "card_payment"
+                ? "Detalle / Nota del Pago de Tarjeta"
+                : movementNature === "income"
                 ? "Detalle / Concepto del Ingreso"
                 : isWealthItem
                 ? "Detalle / Nombre de la Inversión o Aporte"
@@ -861,13 +1138,15 @@ export default function ExpenseTransactionModal({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={
-                movementNature === "income"
+                movementNature === "card_payment"
+                  ? "ej. Pago total RappiCard, Abono Tarjeta Nu..."
+                  : movementNature === "income"
                   ? "ej. Transferencia recibida RappiPay, Pago cliente..."
                   : isWealthItem
                   ? "ej. CDT Bancolombia 180 días, Ahorro Vacaciones, Acciones..."
                   : "ej. Almuerzo Crepes & Waffles, Compra Éxito, Cine..."
               }
-              required
+              required={movementNature !== "card_payment"}
               autoFocus
             />
           </div>
@@ -2171,19 +2450,30 @@ export default function ExpenseTransactionModal({
             <button
               type="submit"
               className="cashflow-action-btn primary"
-              disabled={!description.trim() || Number(amount) <= 0}
+              disabled={
+                Number(amount) <= 0 ||
+                (movementNature !== "card_payment" && !description.trim())
+              }
               style={{
                 background:
-                  movementNature === "income"
+                  movementNature === "card_payment"
+                    ? "linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)"
+                    : movementNature === "income"
                     ? "linear-gradient(135deg, #10b981 0%, #059669 100%)"
                     : undefined,
                 boxShadow:
-                  movementNature === "income"
+                  movementNature === "card_payment"
+                    ? "0 4px 14px rgba(79, 70, 229, 0.35)"
+                    : movementNature === "income"
                     ? "0 4px 14px rgba(16, 185, 129, 0.35)"
                     : undefined,
               }}
             >
-              {editTransaction
+              {movementNature === "card_payment"
+                ? editTransaction
+                  ? `✓ Convertir a Pago Tarjeta (${formatMoney(amount, currency)})`
+                  : `✓ Registrar Pago Tarjeta (${formatMoney(amount, currency)})`
+                : editTransaction
                 ? movementNature === "income"
                   ? `✓ Guardar como Ingreso (+${formatMoney(amount, currency)})`
                   : `✓ Guardar como Salida (-${formatMoney(amount, currency)})`

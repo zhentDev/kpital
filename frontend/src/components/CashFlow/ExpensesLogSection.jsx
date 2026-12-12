@@ -1218,7 +1218,7 @@ export default function ExpensesLogSection({
           No hay movimientos registrados con este filtro en este período.
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="expense-log-table-wrapper">
           <div className="expense-log-table-header">
             <div className="expense-th-date">Fecha &amp; Hora</div>
             <div className="expense-th-desc">Concepto y Origen</div>
@@ -1226,6 +1226,7 @@ export default function ExpensesLogSection({
             <div className="expense-th-actions">Asignación</div>
             <div className="expense-th-amount">Monto</div>
           </div>
+          <div className="expense-log-scroll-viewport">
           {filteredActivities.map((item) => {
             const isDistributedExpense = Boolean(item.isDistributed) || (Array.isArray(item.budgetDeductions) && item.budgetDeductions.length > 0);
             const isPayment = item.itemType === "card_payment" || isDistributedExpense;
@@ -2401,6 +2402,7 @@ export default function ExpensesLogSection({
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
