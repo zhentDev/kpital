@@ -22,6 +22,7 @@ export default function DebtsSection({
   const [sectionTab, setSectionTab] = useState("payable"); // 'payable' | 'receivable'
   const [expandedDebtIds, setExpandedDebtIds] = useState(new Set());
   const [filterStatus, setFilterStatus] = useState("active"); // 'active' | 'all' | 'paid'
+  const [selectedDebtIds, setSelectedDebtIds] = useState(new Set());
 
   const toggleExpand = (id) => {
     setExpandedDebtIds((prev) => {
@@ -30,6 +31,19 @@ export default function DebtsSection({
       else next.add(id);
       return next;
     });
+  };
+
+  const toggleSelectDebt = (id) => {
+    setSelectedDebtIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleClearSelection = () => {
+    setSelectedDebtIds(new Set());
   };
 
   const isReceivableTab = sectionTab === "receivable";
@@ -68,6 +82,44 @@ export default function DebtsSection({
   );
   const totalPaid = Math.max(0, totalInitial - totalRemaining);
   const overallProgress = totalInitial > 0 ? ((totalPaid / totalInitial) * 100).toFixed(0) : 0;
+
+  const allFilteredSelected =
+    filteredDebts.length > 0 && filteredDebts.every((d) => selectedDebtIds.has(d.id));
+
+  const handleSelectAllFiltered = () => {
+    const filteredIds = filteredDebts.map((d) => d.id);
+    setSelectedDebtIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredIds.forEach((id) => next.delete(id));
+      } else {
+        filteredIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const selectedMetrics = useMemo(() => {
+    let count = 0;
+    let remainingSum = 0;
+    let initialSum = 0;
+    let paidSum = 0;
+    let installmentSum = 0;
+
+    activeDebtsList.forEach((d) => {
+      if (!selectedDebtIds.has(d.id)) return;
+      const init = Number(d.totalAmount) || 0;
+      const rem = Number(d.remainingAmount !== undefined ? d.remainingAmount : d.totalAmount) || 0;
+      const paid = Math.max(0, init - rem);
+      count += 1;
+      remainingSum += rem;
+      initialSum += init;
+      paidSum += paid;
+      installmentSum += Number(d.installmentAmount) || 0;
+    });
+
+    return { count, remainingSum, initialSum, paidSum, installmentSum };
+  }, [activeDebtsList, selectedDebtIds]);
 
   const [sendingAlertId, setSendingAlertId] = useState(null);
   const [checkingAll, setCheckingAll] = useState(false);
@@ -137,6 +189,7 @@ export default function DebtsSection({
           onClick={() => {
             setSectionTab("payable");
             setFilterStatus("active");
+            setSelectedDebtIds(new Set());
           }}
           style={{
             padding: "8px 16px",
@@ -175,6 +228,7 @@ export default function DebtsSection({
           onClick={() => {
             setSectionTab("receivable");
             setFilterStatus("active");
+            setSelectedDebtIds(new Set());
           }}
           style={{
             padding: "8px 16px",
@@ -345,6 +399,37 @@ export default function DebtsSection({
           >
             {isReceivableTab ? "🏁 Cobradas" : "🟢 Liquidadas"} ({activeDebtsList.filter((d) => (d.remainingAmount || 0) <= 0).length})
           </button>
+
+          {filteredDebts.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSelectAllFiltered}
+              style={{
+                background: allFilteredSelected
+                  ? isLight ? "rgba(2, 132, 199, 0.12)" : "rgba(0, 229, 255, 0.16)"
+                  : "var(--bg-surface)",
+                border: allFilteredSelected
+                  ? isLight ? "1.5px solid #0284c7" : "1.5px solid #00e5ff"
+                  : "1px solid var(--border)",
+                color: allFilteredSelected
+                  ? isLight ? "#0369a1" : "#38bdf8"
+                  : "var(--text-secondary)",
+                padding: "5px 10px",
+                borderRadius: 8,
+                fontSize: "0.74rem",
+                fontWeight: 700,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                transition: "all 0.15s ease",
+              }}
+              title="Seleccionar o deseleccionar todas las deudas visibles para sumarlas"
+            >
+              <span>{allFilteredSelected ? "☑️" : "☐"}</span>
+              <span>{allFilteredSelected ? "Deseleccionar" : "Seleccionar todas"}</span>
+            </button>
+          )}
         </div>
 
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -450,6 +535,7 @@ export default function DebtsSection({
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {filteredDebts.map((debt) => {
             const isExpanded = expandedDebtIds.has(debt.id);
+            const isSelected = selectedDebtIds.has(debt.id);
             const initialAmt = Number(debt.totalAmount || 0);
             const remainingAmt = Number(debt.remainingAmount !== undefined ? debt.remainingAmount : debt.totalAmount || 0);
             const paidAmt = Math.max(0, initialAmt - remainingAmt);
@@ -464,13 +550,26 @@ export default function DebtsSection({
               <div
                 key={debt.id}
                 style={{
-                  background: "var(--bg-surface)",
+                  background: isSelected
+                    ? isLight
+                      ? "rgba(2, 132, 199, 0.045)"
+                      : "rgba(0, 229, 255, 0.06)"
+                    : "var(--bg-surface)",
                   borderRadius: 12,
-                  border: isPaid
+                  border: isSelected
+                    ? isLight
+                      ? "1.5px solid #0284c7"
+                      : "1.5px solid #00e5ff"
+                    : isPaid
                     ? (isLight ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(16, 185, 129, 0.25)")
                     : isReceivable
                     ? (isLight ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(16, 185, 129, 0.4)")
                     : (isLight ? "1px solid rgba(244, 63, 94, 0.25)" : "1px solid rgba(244, 63, 94, 0.3)"),
+                  boxShadow: isSelected
+                    ? isLight
+                      ? "0 0 0 2px rgba(2, 132, 199, 0.14)"
+                      : "0 0 0 2px rgba(0, 229, 255, 0.16)"
+                    : "none",
                   overflow: "hidden",
                   transition: "all 0.18s ease",
                 }}
@@ -486,6 +585,32 @@ export default function DebtsSection({
                     gap: 14,
                   }}
                 >
+                  {/* Checkbox para sumar deudas seleccionadas */}
+                  <label
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                      padding: "4px 2px",
+                      flexShrink: 0,
+                    }}
+                    title={isSelected ? "Quitar de la suma" : "Seleccionar para sumar"}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectDebt(debt.id)}
+                      style={{
+                        width: 17,
+                        height: 17,
+                        cursor: "pointer",
+                        accentColor: isLight ? "#0284c7" : "#00e5ff",
+                      }}
+                    />
+                  </label>
+
                   {/* Left: Concept + Creditor/Debtor + Payment Method */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 240, flex: "1 1 280px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -887,6 +1012,165 @@ export default function DebtsSection({
           })}
         </div>
       )}
+
+      {/* Cajita Flotante de Suma Dinámica de Deudas Seleccionadas */}
+      {selectedMetrics.count > 0 && (() => {
+        const showInitialAsMain = selectedMetrics.remainingSum <= 0 && selectedMetrics.initialSum > 0;
+        const mainAmount = showInitialAsMain ? selectedMetrics.initialSum : selectedMetrics.remainingSum;
+        const mainLabel = showInitialAsMain
+          ? "Total original:"
+          : isReceivableTab
+          ? "Por cobrar:"
+          : "Por pagar:";
+        const formattedMain = formatCashFlowMoney(mainAmount, currency, fxRate);
+
+        return (
+          <div
+            style={{
+              position: "fixed",
+              bottom: 24,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 9999,
+              display: "flex",
+              alignItems: "center",
+              gap: 16,
+              padding: "10px 18px",
+              borderRadius: "16px",
+              background: isLight ? "rgba(255, 255, 255, 0.96)" : "rgba(10, 16, 32, 0.94)",
+              backdropFilter: "blur(16px)",
+              WebkitBackdropFilter: "blur(16px)",
+              border: isReceivableTab
+                ? (isLight ? "1px solid rgba(16, 185, 129, 0.45)" : "1px solid rgba(52, 211, 153, 0.5)")
+                : (isLight ? "1px solid rgba(244, 63, 94, 0.4)" : "1px solid rgba(251, 113, 133, 0.5)"),
+              boxShadow: isLight
+                ? "0 10px 30px rgba(0, 0, 0, 0.12), 0 0 16px rgba(2, 132, 199, 0.14)"
+                : "0 12px 40px rgba(0, 0, 0, 0.7), 0 0 24px rgba(0, 229, 255, 0.22)",
+              maxWidth: "92vw",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: "10px",
+                  background: isReceivableTab
+                    ? (isLight ? "rgba(16, 185, 129, 0.12)" : "rgba(16, 185, 129, 0.18)")
+                    : (isLight ? "rgba(244, 63, 94, 0.12)" : "rgba(244, 63, 94, 0.18)"),
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "1.15rem",
+                }}
+              >
+                🧮
+              </div>
+              <div>
+                <div
+                  style={{
+                    fontSize: "0.72rem",
+                    color: isLight ? "#475569" : "#94a3b8",
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.5px",
+                  }}
+                >
+                  {selectedMetrics.count}{" "}
+                  {isReceivableTab
+                    ? selectedMetrics.count === 1 ? "préstamo seleccionado" : "préstamos seleccionados"
+                    : selectedMetrics.count === 1 ? "deuda seleccionada" : "deudas seleccionadas"}
+                </div>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 1, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                    {mainLabel}
+                  </span>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: "1.25rem",
+                      fontWeight: 800,
+                      color: isReceivableTab
+                        ? (isLight ? "#059669" : "#34d399")
+                        : (isLight ? "#e11d48" : "#fb7185"),
+                      letterSpacing: "-0.5px",
+                    }}
+                  >
+                    {formattedMain}
+                  </span>
+                  {!showInitialAsMain && selectedMetrics.paidSum > 0 && (
+                    <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginLeft: 4 }}>
+                      (Inicial: {formatCashFlowMoney(selectedMetrics.initialSum, currency, fxRate)} ·{" "}
+                      {isReceivableTab ? "Cobrado" : "Abonado"}: {formatCashFlowMoney(selectedMetrics.paidSum, currency, fxRate)})
+                    </span>
+                  )}
+                  {selectedMetrics.installmentSum > 0 && (
+                    <span style={{ fontSize: "0.72rem", color: isLight ? "#0369a1" : "#38bdf8", fontWeight: 600, marginLeft: 4 }}>
+                      · Cuotas: {formatCashFlowMoney(selectedMetrics.installmentSum, currency, fxRate)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                width: 1,
+                height: 34,
+                background: isLight ? "rgba(0, 0, 0, 0.1)" : "rgba(255, 255, 255, 0.12)",
+              }}
+            />
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(formattedMain);
+                  toast.success(`Copiado al portapapeles: ${formattedMain}`);
+                }}
+                style={{
+                  background: isLight ? "rgba(2, 132, 199, 0.08)" : "rgba(0, 229, 255, 0.1)",
+                  border: isLight ? "1px solid rgba(2, 132, 199, 0.3)" : "1px solid rgba(0, 229, 255, 0.35)",
+                  color: isLight ? "#0284c7" : "#00e5ff",
+                  borderRadius: "8px",
+                  padding: "6px 12px",
+                  fontSize: "0.76rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+                title="Copiar suma total al portapapeles"
+              >
+                <span>📋</span> Copiar
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                style={{
+                  background: isLight ? "rgba(239, 68, 68, 0.08)" : "rgba(239, 68, 68, 0.14)",
+                  border: isLight ? "1px solid rgba(239, 68, 68, 0.25)" : "1px solid rgba(239, 68, 68, 0.35)",
+                  color: isLight ? "#dc2626" : "#f87171",
+                  borderRadius: "8px",
+                  padding: "6px 10px",
+                  fontSize: "0.76rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+                title="Deseleccionar todas las deudas"
+              >
+                <span>✕</span> Limpiar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
