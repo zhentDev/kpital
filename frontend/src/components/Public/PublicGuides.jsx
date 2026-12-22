@@ -64,7 +64,12 @@ export default function PublicGuides({ compact = false, initialGuideId = null, o
                 {guide.category} · {guide.readTime}
               </div>
               <h3 style={{ margin: "0 0 8px", fontSize: "1.05rem", lineHeight: 1.35 }}>
-                {guide.title}
+                <a
+                  href={`./${guide.slug}`}
+                  style={{ color: "var(--text-primary)", textDecoration: "none" }}
+                >
+                  {guide.title}
+                </a>
               </h3>
               <p
                 style={{
@@ -77,24 +82,18 @@ export default function PublicGuides({ compact = false, initialGuideId = null, o
                 {guide.summary}
               </p>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <button
-                  type="button"
-                  className="public-tab-btn"
-                  style={{ padding: "7px 12px", fontSize: "0.82rem" }}
-                  onClick={() => onOpenGuideHtml?.(guide.id)}
-                >
-                  Leer guía completa
-                </button>
                 <a
                   href={`./${guide.slug}`}
-                  style={{
-                    color: "var(--text-muted)",
-                    fontSize: "0.8rem",
-                    textDecoration: "none",
-                  }}
+                  className="public-tab-btn"
+                  style={{ padding: "7px 12px", fontSize: "0.82rem", textDecoration: "none" }}
                 >
-                  Versión web directa ↗
+                  Leer guía completa →
                 </a>
+                {guide.datePublished && (
+                  <span style={{ color: "var(--text-muted)", fontSize: "0.76rem" }}>
+                    Actualizada: {guide.dateModified || guide.datePublished}
+                  </span>
+                )}
               </div>
             </article>
           ))}

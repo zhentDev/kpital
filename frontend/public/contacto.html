@@ -5,9 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Contacto y Soporte Editorial | Kpital</title>
-    <meta name="description" content="Canales oficiales de contacto, sugerencias sobre calculadoras financieras, tasas referenciales y privacidad en Kpital." />
+    <meta name="description" content="Canales oficiales de contacto directo por correo electrónico, correcciones editoriales sobre calculadoras financieras, tasas referenciales y privacidad en Kpital." />
+    <meta name="author" content="Jesús David Caballero · Kpital Inteligencia Financiera" />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://zhent.homes/contacto.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:locale" content="es_CO" />
+    <meta property="og:title" content="Contacto y Soporte Editorial | Kpital" />
+    <meta property="og:description" content="Canales oficiales de contacto directo por correo electrónico, correcciones editoriales sobre calculadoras financieras, tasas referenciales y privacidad en Kpital." />
+    <meta property="og:url" content="https://zhent.homes/contacto.html" />
+    <meta property="og:image" content="https://zhent.homes/logo.png" />
     <script>
       (function () {
         var saved = localStorage.getItem("kpital_theme") || "light";
@@ -15,18 +22,18 @@
       })();
     </script>
     <link rel="stylesheet" href="./portal-pages.css" />
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"ContactPage","name":"Contacto Kpital","url":"https://zhent.homes/contacto.html"}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"ContactPage","name":"Contacto Kpital","url":"https://zhent.homes/contacto.html","inLanguage":"es-CO"}</script>
   </head>
   <body>
     <header class="kp-header">
       <div class="kp-header-inner">
         <a class="kp-brand" href="./">
           <span class="kp-brand-badge">K</span>
-          <span>Kpital · Zhent</span>
+          <span>Kpital · Finanzas</span>
         </a>
         <nav class="kp-nav" aria-label="Navegación principal">
           <a href="./" class="">Calculadoras</a>
-          <a href="./guias.html" class="">Guías (12)</a>
+          <a href="./guias.html" class="">Guías (16)</a>
           <a href="./glosario-financiero-colombia.html" class="">Glosario &amp; Normativa</a>
           <a href="./acerca.html" class="">Acerca de</a>
           <a href="./privacidad.html" class="">Privacidad</a>
@@ -43,43 +50,49 @@
         <section class="kp-card">
           <h1>Contacto y Soporte Editorial</h1>
           <p>
-            En Kpital trabajamos continuamente para mantener actualizadas nuestras guías, fórmulas financieras y comparativas públicas. Si detectas alguna novedad en tasas de CDTs, cálculos normativos en Colombia o tienes inquietudes sobre nuestra Política de Privacidad, contáctanos por este canal.
+            En Kpital revisamos continuamente nuestras calculadoras, fórmulas financieras y tablas normativas para Colombia. Si detectas cambios recientes en tasas de CDTs, parámetros legales (SMLMV, UVT, retenciones o PILA), deseas sugerir una nueva guía o ejercer tus derechos de protección de datos personales (Ley 1581 de 2012), escríbenos directamente por este canal.
           </p>
           <div class="kp-box">
-            <strong>Datos del Publicador (Zhent · Kpital Inteligencia Financiera):</strong>
+            <strong>Datos del Publicador y Editor (Kpital Inteligencia Financiera):</strong>
             <ul style="margin: 8px 0 0 18px; padding: 0;">
-              <li>Dominio oficial: <a href="https://zhent.homes">https://zhent.homes</a></li>
-              <li>Soporte técnico y reportes: <a href="https://github.com/zhentDev/kpital/issues" target="_blank" rel="noopener noreferrer">Repositorio Oficial en GitHub</a></li>
-              <li>Documentación legal: <a href="./privacidad.html">Privacidad</a> · <a href="./terminos.html">Términos de Uso</a></li>
+              <li>Editor responsable: <strong>Jesús David Caballero</strong></li>
+              <li>Correo editorial directo: <a href="mailto:jdcaballeror@udistrital.edu.co" style="color: var(--accent); font-weight: 600;">jdcaballeror@udistrital.edu.co</a></li>
+              <li>Ubicación: Bogotá D.C., Colombia</li>
+              <li>Tiempo habitual de respuesta: <strong>24 a 48 horas hábiles</strong></li>
+              <li>Documentación legal: <a href="./privacidad.html">Privacidad y Habeas Data</a> · <a href="./terminos.html">Términos de Uso</a></li>
             </ul>
           </div>
+          <p style="font-size: 0.88rem; color: var(--text-muted);">
+            Nota importante: por correo electrónico únicamente atendemos consultas editoriales, reportes de errores matemáticos, sugerencias de contenido y solicitudes de privacidad; no brindamos asesoría financiera personalizada ni recomendaciones individuales de inversión.
+          </p>
         </section>
 
         <section class="kp-card">
-          <h2 style="margin-top: 0;">Formulario de Consulta</h2>
+          <h2 style="margin-top: 0;">Formulario de Consulta Editorial</h2>
           <form id="kp-contact-form">
             <div class="kp-field">
               <label for="c-name">Nombre completo</label>
               <input id="c-name" class="kp-input" type="text" required placeholder="Tu nombre" />
             </div>
             <div class="kp-field">
-              <label for="c-email">Correo de respuesta</label>
+              <label for="c-email">Correo electrónico de respuesta</label>
               <input id="c-email" class="kp-input" type="email" required placeholder="tu@correo.com" />
             </div>
             <div class="kp-field">
               <label for="c-topic">Motivo</label>
               <select id="c-topic" class="kp-select">
-                <option>Consulta sobre calculadoras o tasas</option>
-                <option>Sugerencia editorial o corrección</option>
-                <option>Privacidad y Google AdSense</option>
-                <option>Soporte de cuenta</option>
+                <option>Consulta sobre calculadoras o fórmulas</option>
+                <option>Corrección editorial o actualización de tasas</option>
+                <option>Privacidad, datos personales y Google AdSense</option>
+                <option>Sugerencia de nueva guía financiera</option>
+                <option>Soporte técnico de cuenta</option>
               </select>
             </div>
             <div class="kp-field">
               <label for="c-msg">Mensaje</label>
-              <textarea id="c-msg" class="kp-textarea" rows="4" required placeholder="Escribe tu consulta..."></textarea>
+              <textarea id="c-msg" class="kp-textarea" rows="4" required placeholder="Cuéntanos en qué podemos ayudarte..."></textarea>
             </div>
-            <button type="submit" class="kp-btn">Preparar Consulta</button>
+            <button type="submit" class="kp-btn">Preparar Envío por Correo</button>
           </form>
           <div id="kp-contact-status" class="kp-box" style="display:none; border-left-color: var(--gain);"></div>
         </section>
@@ -91,15 +104,18 @@
           if (form && status) {
             form.addEventListener("submit", function (e) {
               e.preventDefault();
-              var name = document.getElementById("c-name").value;
-              var email = document.getElementById("c-email").value;
+              var name = document.getElementById("c-name").value.trim();
+              var email = document.getElementById("c-email").value.trim();
               var topic = document.getElementById("c-topic").value;
-              var msg = document.getElementById("c-msg").value;
-              var issueUrl = "https://github.com/zhentDev/kpital/issues/new?title=" +
-                encodeURIComponent("[Contacto Web] " + topic) +
-                "&body=" + encodeURIComponent("De: " + name + " (" + email + ")\n\n" + msg);
+              var msg = document.getElementById("c-msg").value.trim();
+              var subject = "[Kpital Web] " + topic;
+              var body = "Nombre: " + name + "\nCorreo: " + email + "\nMotivo: " + topic + "\n\n" + msg;
+              var mailtoUrl = "mailto:jdcaballeror@udistrital.edu.co?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
               status.style.display = "block";
-              status.innerHTML = "<strong>Consulta lista para envío, " + name.replace(/</g, "&lt;") + ".</strong><p style='margin:6px 0 10px;'>Puedes radicarla directamente en nuestro canal de soporte público:</p><a class='kp-btn' target='_blank' rel='noopener noreferrer' href='" + issueUrl + "'>Enviar en Canal de Soporte ↗</a>";
+              status.innerHTML =
+                "<strong>Mensaje preparado, " + name.replace(/</g, "&lt;") + ".</strong>" +
+                "<p style='margin:6px 0 10px;'>Haz clic abajo para enviarlo directamente a <code>jdcaballeror@udistrital.edu.co</code>:</p>" +
+                "<a class='kp-btn' href='" + mailtoUrl + "'>✉️ Abrir en mi aplicación de correo</a>";
             });
           }
         })();
@@ -109,29 +125,32 @@
 
     <footer class="kp-footer">
       <div class="kp-footer-inner">
-        <div class="kp-footer-links">
-          <a href="./">Inicio &amp; Calculadoras</a>
-          <a href="./guias.html">Biblioteca de Guías (12)</a>
-          <a href="./glosario-financiero-colombia.html">Glosario &amp; Normativa</a>
-          <a href="./guia-cdt-retefuente-colombia.html">Cómo funciona un CDT en Colombia</a>
-          <a href="./guia-inflacion-rentabilidad-real.html">Rentabilidad Nominal vs. Real</a>
-          <a href="./guia-interes-compuesto-etfs-dca.html">Interés Compuesto, Dollar-Cost Averaging (DCA) y Métricas de Riesgo en ETFs</a>
-          <a href="./guia-nomina-colombia-presupuesto.html">Nómina Legal en Colombia (Dependiente vs. Independiente) y Método 50/30/20</a>
-          <a href="./guia-cuentas-alto-rendimiento-vs-cdt-colombia.html">Cuentas de Alto Rendimiento (Cajitas y Bolsillos Remunerados) vs. CDTs en Colombia</a>
-          <a href="./guia-etfs-acumulativos-ucits-colombia-irlanda.html">ETFs Acumulativos UCITS (Irlanda) vs. ETFs de EE.UU. para Inversionistas en Latinoamérica</a>
-          <a href="./guia-4x1000-gmf-exenciones-colombia.html">Gravamen a los Movimientos Financieros (4x1000 / GMF) en Colombia</a>
-          <a href="./guia-fondo-emergencia-liquidez-escalera-cdts.html">Cómo Construir un Fondo de Emergencia y una Escalera de CDTs (Bond Ladder) sin Perder Liquidez ni Rentabilidad</a>
-          <a href="./guia-tarjetas-credito-tasa-usura-cuotas-colombia.html">Matemática de las Tarjetas de Crédito en Colombia</a>
-          <a href="./guia-declaracion-renta-inversiones-uvt-colombia.html">Tributación Básica de Inversiones en Colombia</a>
-          <a href="./guia-rebalanceo-portafolio-acciones-renta-fija.html">Estrategias de Rebalanceo de Portafolio (Renta Fija COP + Acciones USD)</a>
-          <a href="./guia-libertad-financiera-tasa-retiro-swr-inflacion.html">Matemática del Retiro Patrimonial y la Regla del 4% (SWR) Adaptada a la Inflación y Tasas Reales en Latinoamérica</a>
-          <a href="./acerca.html">Acerca de</a>
-          <a href="./privacidad.html">Política de Privacidad</a>
-          <a href="./terminos.html">Términos de Uso</a>
-          <a href="./contacto.html">Contacto</a>
+        <div class="kp-footer-grid">
+          <div class="kp-footer-col">
+            <strong>Herramientas y Referencia</strong>
+            <a href="./">Inicio &amp; Calculadoras Gratuitas</a>
+            <a href="./guias.html">Biblioteca Completa (16 Guías)</a>
+            <a href="./glosario-financiero-colombia.html">Glosario &amp; Tabla Normativa</a>
+          </div>
+          <div class="kp-footer-col">
+            <strong>Guías Destacadas</strong>
+            <a href="./guia-cdt-retefuente-colombia.html">Cómo funciona un CDT en Colombia</a>
+            <a href="./guia-inflacion-rentabilidad-real.html">Rentabilidad Nominal vs. Real</a>
+            <a href="./guia-interes-compuesto-etfs-dca.html">Interés Compuesto, Dollar-Cost Averaging (DCA) y Métricas de Riesgo en ETFs</a>
+            <a href="./guia-nomina-colombia-presupuesto.html">Nómina Legal en Colombia (Dependiente vs. Independiente) y Método 50/30/20</a>
+            <a href="./guia-cuentas-alto-rendimiento-vs-cdt-colombia.html">Cuentas de Alto Rendimiento (Cajitas y Bolsillos Remunerados) vs. CDTs en Colombia</a>
+            <a href="./guia-etfs-acumulativos-ucits-colombia-irlanda.html">ETFs Acumulativos UCITS (Irlanda) vs. ETFs de EE.UU. para Inversionistas en Latinoamérica</a>
+          </div>
+          <div class="kp-footer-col">
+            <strong>Transparencia y Editorial</strong>
+            <a href="./acerca.html">Acerca de Kpital y Metodología</a>
+            <a href="./privacidad.html">Política de Privacidad y Datos</a>
+            <a href="./terminos.html">Términos de Uso y Descargo</a>
+            <a href="./contacto.html">Contacto (jdcaballeror@udistrital.edu.co)</a>
+          </div>
         </div>
-        <div style="font-size: 0.82rem; color: var(--text-muted);">
-          © 2026 Zhent · Kpital Inteligencia Financiera · Contenido educativo e informativo sobre matemática financiera; no constituye asesoría financiera regulada.
+        <div style="font-size: 0.82rem; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 12px;">
+          © 2026 Kpital Inteligencia Financiera · Autor y editor: Jesús David Caballero (Bogotá D.C., Colombia). Contenido estrictamente educativo e informativo sobre matemática financiera; no constituye asesoría financiera regulada.
         </div>
       </div>
     </footer>

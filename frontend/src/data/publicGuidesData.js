@@ -2,17 +2,25 @@
  * Biblioteca editorial pública y textos legales de Kpital (https://zhent.homes/).
  * Fuente única compartida entre la SPA pública y las páginas HTML estáticas indexables.
  */
+import { EXTRA_PUBLIC_GUIDES, GUIDE_ENRICHMENTS } from "./publicGuidesEnrichments.js";
 
 export const SITE_INFO = {
   brand: "Kpital",
   domain: "https://zhent.homes",
-  publisher: "Zhent · Kpital Inteligencia Financiera",
+  publisher: "Kpital Inteligencia Financiera",
+  authorName: "Jesús David Caballero",
+  authorInitials: "JC",
+  authorRole: "Ingeniero de Sistemas · Análisis Financiero y Modelado Patrimonial (Bogotá, Colombia)",
+  authorBio:
+    "Desarrollador de software financiero y creador de Kpital. Especializado en modelado cuantitativo de portafolios multiactivo, matemática de renta fija colombiana (CDTs, cuentas remuneradas, UVR y PILA) y simuladores abiertos basados en normativa oficial verificable.",
+  contactEmail: "jdcaballeror@udistrital.edu.co",
+  location: "Bogotá D.C., Colombia",
   adsenseClient: "ca-pub-5026153133538836",
   githubUrl: "https://github.com/zhentDev/kpital",
-  updatedAt: "2026-11-11",
+  updatedAt: "2026-12-22",
 };
 
-export const PUBLIC_GUIDES = [
+const BASE_PUBLIC_GUIDES = [
   {
     slug: "guia-cdt-retefuente-colombia.html",
     id: "cdt-colombia",
@@ -679,6 +687,14 @@ export const PUBLIC_GUIDES = [
   },
 ];
 
+export const PUBLIC_GUIDES = [
+  ...BASE_PUBLIC_GUIDES.map((g) => ({
+    ...g,
+    ...(GUIDE_ENRICHMENTS[g.id] || {}),
+  })),
+  ...EXTRA_PUBLIC_GUIDES,
+];
+
 export const FINANCIAL_GLOSSARY = [
   {
     term: "Tasa Efectiva Anual (E.A.)",
@@ -831,106 +847,144 @@ export const NORMATIVE_PARAMETERS_TABLE = [
     legalBasis: "IRC EE.UU. (NRA Withholding) y Tratado Tributario Irlanda–EE.UU.",
     practicalImpact: "Los ETFs acumulativos irlandeses (CSPX.L, VUAA.L, CNDX.L) ahorran la mitad del impuesto al dividendo.",
   },
+  {
+    concept: "Cesantías e Intereses sobre Cesantías",
+    referenceValue: "1 mes de salario por año laborado + 12% anual de intereses sobre el saldo",
+    legalBasis: "Código Sustantivo del Trabajo (Arts. 249–254) y Ley 50 de 1990",
+    practicalImpact: "Los intereses se pagan al trabajador a más tardar el 31 de enero; las cesantías se consignan al fondo antes del 14 de febrero.",
+  },
+  {
+    concept: "Prima de Servicios Legal",
+    referenceValue: "30 días de salario por año (15 días en junio + 15 días en diciembre)",
+    legalBasis: "Artículo 306 del Código Sustantivo del Trabajo (Ley 1788 de 2016)",
+    practicalImpact: "Incluye auxilio de transporte si el salario no supera 2 SMLMV y se liquida proporcionalmente por días trabajados.",
+  },
+  {
+    concept: "Sistema Pensional por Pilares (Umbral Contributivo)",
+    referenceValue: "Cotización obligatoria 16% (hasta 2.3 SMLMV en componente de prima media + excedente en ACCAI)",
+    legalBasis: "Ley 2381 de 2024 · Reforma Pensional de Colombia",
+    practicalImpact: "Define cómo se combinan semanas cotizadas en Colpensiones y ahorro individual complementario para proyectar la mesada.",
+  },
 ];
 
 export const LEGAL_DOCS = {
   about: {
-    title: "Acerca de Kpital",
+    title: "Acerca de Kpital y Metodología Editorial",
     subtitle:
-      "Plataforma educativa de ingeniería financiera, calculadoras de renta fija y análisis cuantitativo patrimonial.",
+      "Proyecto independiente de educación financiera, calculadoras verificables y análisis patrimonial para Colombia y Latinoamérica.",
     sections: [
       {
-        heading: "Nuestra Misión",
+        heading: "Nuestra Misión y Propósito",
         body: [
-          "Kpital nació con un propósito claro: democratizar herramientas de análisis patrimonial y matemática financiera transparente para ahorradores e inversionistas de habla hispana, especialmente en Colombia y Latinoamérica.",
-          "En lugar de ofrecer reglas vagas o estimaciones opacas, Kpital combina simuladores gratuitos abiertos al público (CDTs con cálculo de ReteFuente del 4%, deflactación real por inflación IPC, liquidación legal de nómina dependiente e independiente y proyección de interés compuesto/DCA) con guías técnicas que explican cada fórmula paso a paso.",
+          "Kpital (https://zhent.homes/) nació en Bogotá, Colombia, con un objetivo concreto: ofrecer herramientas gratuitas de cálculo financiero y guías técnicas claras, rigurosas y auditables para ahorradores, trabajadores y pequeños inversionistas de habla hispana.",
+          "Gran parte del contenido financiero disponible en internet mezcla opiniones comerciales con fórmulas simplificadas que inducen a error (como restar la inflación en lugar de aplicar la ecuación de Fisher, ignorar la retención en la fuente del 4% en CDTs o subestimar el impacto del 4x1000 y la tasa de usura). En Kpital publicamos tanto la calculadora abierta como la deducción matemática completa y los ejemplos numéricos paso a paso.",
         ],
       },
       {
-        heading: "Metodología y Transparencia Matemática",
+        heading: "Quién Está Detrás del Proyecto",
         body: [
-          "Cada cálculo publicado en nuestra plataforma aplica convenciones financieras estándar y verificables: base calendario 365 para títulos de renta fija E.A., ecuación de Fisher para tasas reales deflactadas, aportes normativos de seguridad social colombiana (Salud, Pensión, FSP, Auxilio de Transporte e IBC del 40%) y métricas institucionales de riesgo-retorno.",
-          "Adicionalmente, los usuarios registrados que deseen llevar un seguimiento privado de sus propios portafolios, lotes bursátiles y flujo de caja disponen de una Terminal Privada cifrada bajo autenticación de sesión, completamente separada del contenido educativo público.",
+          "Kpital es desarrollado y editado por Jesús David Caballero, ingeniero de sistemas radicado en Bogotá, Colombia, dedicado al diseño de software financiero, automatización de seguimiento patrimonial y análisis cuantitativo de renta fija y portafolios multiactivo.",
+          "Cada calculadora y artículo educativo surge de casos reales del mercado financiero colombiano e internacional: apertura y comparación de CDTs digitales, cuentas de ahorro de alto rendimiento, liquidación de nómina dependiente y planilla PILA independiente (IBC 40%), prestaciones sociales (cesantías y prima), crédito hipotecario (UVR vs. tasa fija en pesos) e inversión en ETFs globales acumulativos.",
         ],
       },
       {
-        heading: "Independencia Editorial",
+        heading: "Política Editorial y Fuentes Oficiales de Verificación",
         body: [
-          "Kpital (Zhent) es un proyecto independiente de software financiero y divulgación educativa. No somos una entidad bancaria, sociedad comisionista de bolsa ni asesor financiero regulado. Las comparativas de tasas de CDTs o cuentas de alto rendimiento sirven únicamente como referencia orientativa pública.",
+          "Todos los artículos, tablas comparativas y parámetros normativos publicados en Kpital siguen una política de revisión periódica y se contrastan contra fuentes primarias oficiales:",
+          "• Superintendencia Financiera de Colombia (SFC): certificaciones de Tasa de Usura, Interés Bancario Corriente y entidades vigiladas.",
+          "• Banco de la República y DANE: tasas de política monetaria, series históricas de IPC (inflación), UVR y TRM (USD/COP).",
+          "• DIAN y Estatuto Tributario de Colombia: retención en la fuente del 4% sobre rendimientos financieros, componente inflacionario anual, topes UVT del GMF (4x1000) y reglas de declaración de renta.",
+          "• FOGAFIN y Ministerio del Trabajo: límites de cobertura del seguro de depósitos ($50.000.000 COP por titular y entidad), Código Sustantivo del Trabajo (prima, cesantías, intereses al 12%) y normativa PILA/UGPP.",
+          "Cuando cambian los parámetros anuales (como SMLMV, UVT, auxilio de transporte o componente inflacionario), actualizamos las guías y registramos la fecha explícita de última revisión en cada página.",
+        ],
+      },
+      {
+        heading: "Independencia Editorial y Modelo de Sostenibilidad",
+        body: [
+          "Kpital es un proyecto editorial y de software 100% independiente. No somos una entidad financiera, sociedad comisionista de bolsa ni asesor financiero regulado, ni recibimos pagos de bancos para alterar el orden de nuestras tablas o calculadoras.",
+          "El acceso a las calculadoras públicas, el glosario normativo y la biblioteca de guías es gratuito y se sostiene mediante publicidad contextual transparente (Google AdSense), claramente separada del contenido editorial y de la Terminal Privada para usuarios registrados.",
+        ],
+      },
+      {
+        heading: "Correcciones y Contacto Directo",
+        body: [
+          "Si detectas una actualización regulatoria reciente, un error tipográfico o deseas proponer una nueva guía o calculadora, puedes escribir directamente al editor en jdcaballeror@udistrital.edu.co o utilizar la sección de Contacto. Las correcciones verificadas se aplican habitualmente en un plazo de 24 a 48 horas hábiles.",
         ],
       },
     ],
   },
   privacy: {
-    title: "Política de Privacidad",
-    updated: "Última actualización: 11 de noviembre de 2026",
+    title: "Política de Privacidad y Tratamiento de Datos",
+    updated: "Última actualización: 22 de diciembre de 2026",
     sections: [
       {
-        heading: "1. Información General",
+        heading: "1. Responsable e Información General",
         body: [
-          "En Kpital (https://zhent.homes/), operado por Zhent, respetamos la privacidad de nuestros visitantes y usuarios. Esta Política de Privacidad describe qué información se recopila al navegar por nuestras calculadoras públicas, guías educativas o al acceder a la Terminal Privada autenticado.",
+          "En Kpital (https://zhent.homes/), proyecto editorial y tecnológico administrado por Jesús David Caballero desde Bogotá, Colombia, protegemos la privacidad de nuestros lectores y usuarios conforme a las buenas prácticas internacionales y a los principios de la Ley 1581 de 2012 (Régimen General de Protección de Datos Personales / Habeas Data en Colombia).",
+          "Esta Política explica de forma transparente qué datos se recopilan al utilizar nuestras calculadoras abiertas, leer nuestras guías financieras o acceder voluntariamente a la Terminal Privada con cuenta registrada.",
         ],
       },
       {
         heading: "2. Publicidad de Google AdSense y Cookies de Terceros",
         body: [
-          "Este sitio utiliza Google AdSense para mostrar anuncios relevantes y sostener gratuitamente las herramientas educativas y simuladores financieros.",
+          "Este sitio utiliza Google AdSense para financiar de manera gratuita las calculadoras públicas y la biblioteca editorial.",
           "• Terceros proveedores, incluido Google, utilizan cookies (como la cookie DART o identificadores publicitarios equivalentes) para mostrar anuncios basados en las visitas anteriores de un usuario a este sitio web o a otros sitios de Internet.",
           "• El uso de cookies de publicidad permite a Google y a sus socios mostrar anuncios basados en los intereses y navegación del usuario en la web.",
           "• Los usuarios pueden inhabilitar la publicidad personalizada en cualquier momento visitando Configuración de Anuncios de Google (https://www.google.com/settings/ads) o el portal de exclusión de la Network Advertising Initiative / Digital Advertising Alliance (https://www.aboutads.info/choices/).",
+          "• No insertamos anuncios invasivos en pantallas legales (Privacidad, Términos, Contacto ni Acerca de) ni dentro de flujos de inicio de sesión.",
         ],
       },
       {
         heading: "3. Calculadoras Públicas y Almacenamiento Local",
         body: [
-          "Las calculadoras abiertas de CDT, Interés Compuesto e Inflación, Nómina Colombia y Presupuesto 50/30/20 se ejecutan directamente en tu navegador web. Los números que introduces en estos simuladores públicos NO se transmiten ni venden a terceros.",
-          "Almacenamos únicamente preferencias locales mínimas de interfaz en tu navegador (localStorage), como el modo visual Diurno o Nocturno (kpital_theme), para recordar tu elección entre visitas.",
+          "Las calculadoras abiertas de CDT, Interés Compuesto e Inflación, Nómina Colombia y Presupuesto 50/30/20 se ejecutan íntegramente en tu navegador web (client-side). Los salarios, montos o simulaciones que introduces en los simuladores públicos NO se envían a ningún servidor ni se comparten con terceros.",
+          "Almacenamos únicamente preferencias técnicas mínimas en el almacenamiento local de tu navegador (localStorage), como el tema visual elegido (kpital_theme) y tu confirmación del aviso de cookies.",
         ],
       },
       {
         heading: "4. Terminal Privada (Usuarios Registrados)",
         body: [
-          "Si decides crear una cuenta o iniciar sesión en la Terminal Privada mediante correo electrónico o Google OAuth a través de nuestro proveedor de base de datos e identidad (Supabase), tu dirección de correo y los registros personales que tú mismo guardes quedan aislados por usuario bajo conexiones cifradas HTTPS/TLS.",
-          "Nunca compartimos, vendemos ni alquilamos tus portafolios personales, ingresos o transacciones privadas con anunciantes ni redes publicitarias.",
+          "Si decides crear una cuenta opcional para utilizar las herramientas privadas de seguimiento de portafolio o flujo de caja mediante correo electrónico o Google OAuth a través de nuestro proveedor de infraestructura (Supabase), tu dirección de correo y tus registros personales se almacenan de forma aislada bajo conexiones cifradas HTTPS/TLS y reglas de acceso por usuario.",
+          "Nunca vendemos, alquilamos ni compartimos tu información financiera privada con anunciantes, bancos ni redes publicitarias.",
         ],
       },
       {
-        heading: "5. Enlaces Externos y Derechos del Usuario",
+        heading: "5. Derechos del Titular (Acceso, Corrección y Eliminación)",
         body: [
-          "Nuestras guías y comparadores pueden incluir enlaces de referencia informativos hacia entidades financieras externas o documentación pública. Cada sitio externo posee sus propias políticas de privacidad fuera de nuestro control. Puedes solicitar aclaración, corrección o eliminación de cuenta registrada comunicándote mediante la sección de Contacto.",
+          "En cualquier momento puedes solicitar consulta, actualización o eliminación definitiva de tu cuenta registrada o resolver dudas sobre el tratamiento de datos escribiendo directamente a jdcaballeror@udistrital.edu.co o mediante nuestra página de Contacto.",
         ],
       },
     ],
   },
   terms: {
     title: "Términos de Uso y Descargo Financiero",
-    updated: "Última actualización: 11 de noviembre de 2026",
+    updated: "Última actualización: 22 de diciembre de 2026",
     sections: [
       {
         heading: "1. Carácter Estrictamente Educativo e Informativo",
         body: [
-          "Toda la información, tasas de referencia, simuladores de CDTs, cálculos de nómina, métricas bursátiles y artículos publicados en Kpital (https://zhent.homes/) tienen fines exclusivamente educativos, matemáticos e informativos.",
-          "Nada de lo contenido en este sitio web constituye asesoría financiera, jurídica, tributaria o contable personalizada, ni recomendación o solicitud de compra o venta de valores, criptoactivos o instrumentos financieros.",
+          "Toda la información, tablas comparativas, simuladores de CDTs, cálculos de nómina, cesantías, prima, crédito hipotecario, métricas bursátiles y artículos publicados en Kpital (https://zhent.homes/) tienen fines exclusivamente educativos, matemáticos e informativos.",
+          "Nada de lo contenido en este sitio web constituye asesoría financiera, jurídica, tributaria, laboral o contable personalizada, ni recomendación o solicitud de compra o venta de valores, fondos, CDTs o instrumentos financieros.",
         ],
       },
       {
         heading: "2. Exactitud de Tasas, Normativa e Impuestos",
         body: [
-          "Las tasas E.A. de referencia bancaria, valores del SMLMV, UVT, auxilio de transporte o porcentajes tributarios (como la Retención en la Fuente del 4% o el 4x1000) pueden variar según cambios regulatorios, fechas de vigencia o condiciones particulares de cada entidad financiera.",
-          "Antes de tomar decisiones de inversión, endeudamiento o liquidación laboral/tributaria, verifica siempre las condiciones contractuales directas vigentes con tu entidad financiera, contador público o autoridad oficial.",
+          "Las tasas E.A. de referencia bancaria, valores del SMLMV, UVT, auxilio de transporte, tasa de usura, componente inflacionario y normas pensionales o tributarias pueden cambiar por disposiciones legales, resoluciones de la DIAN, certificaciones de la SFC o condiciones comerciales de cada entidad.",
+          "Antes de tomar decisiones de inversión, endeudamiento, retiro de cesantías o declaración de impuestos, verifica siempre las condiciones vigentes directamente con tu entidad financiera, contador público o autoridad oficial.",
         ],
       },
       {
         heading: "3. Propiedad Intelectual y Uso Aceptable",
         body: [
-          "El diseño de la interfaz, los textos educativos originales y el software de Kpital pertenecen a su autor (Zhent) o se ofrecen bajo sus licencias declaradas. Se permite compartir enlaces directos a nuestras guías y calculadoras citando la fuente.",
-          "Queda prohibido el uso automatizado abusivo (scraping masivo), intentos de acceso no autorizado a datos de otros usuarios o redistribución comercial sin autorización escrita.",
+          "Los textos educativos originales, tablas explicativas, diseño de interfaz y calculadoras de Kpital son propiedad de su autor (Jesús David Caballero · Kpital Inteligencia Financiera). Se autoriza compartir enlaces directos y citar fragmentos breves dando crédito claro a https://zhent.homes/.",
+          "Queda prohibida la copia masiva automatizada (scraping), la republicación íntegra de las guías sin autorización escrita o cualquier intento de vulnerar la seguridad del sitio o las cuentas de otros usuarios.",
         ],
       },
       {
         heading: "4. Limitación de Responsabilidad",
         body: [
-          "El usuario asume total responsabilidad por cualquier decisión financiera derivada de los cálculos realizados en la plataforma. Kpital no será responsable por pérdidas económicas directas o indirectas derivadas de variaciones de mercado, errores de entrada manual del usuario o interrupciones externas de proveedores de datos.",
+          "El usuario asume total responsabilidad por cualquier decisión financiera derivada de los cálculos o lecturas realizadas en la plataforma. Kpital no será responsable por pérdidas económicas directas o indirectas derivadas de variaciones de mercado, cambios normativos, errores de ingreso manual del usuario o interrupciones externas de proveedores de datos.",
         ],
       },
     ],

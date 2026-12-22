@@ -5,9 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Glosario de Matemática Financiera, Renta Fija, Tributación y ETFs en Colombia | Kpital</title>
-    <meta name="description" content="Diccionario técnico con fórmulas verificables sobre Tasa E.A., Ecuación de Fisher, ReteFuente 4%, GMF 4x1000, UVT, PILA IBC 40%, FOGAFIN, ETFs UCITS, Sharpe Ratio y Regla del 4%." />
+    <meta name="description" content="Diccionario técnico con fórmulas verificables sobre Tasa E.A., Ecuación de Fisher, ReteFuente 4%, GMF 4x1000, UVT, PILA IBC 40%, Cesantías, Prima, FOGAFIN, ETFs UCITS, Sharpe Ratio y Regla del 4%." />
+    <meta name="author" content="Jesús David Caballero · Kpital Inteligencia Financiera" />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://zhent.homes/glosario-financiero-colombia.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:locale" content="es_CO" />
+    <meta property="og:title" content="Glosario de Matemática Financiera, Renta Fija, Tributación y ETFs en Colombia | Kpital" />
+    <meta property="og:description" content="Diccionario técnico con fórmulas verificables sobre Tasa E.A., Ecuación de Fisher, ReteFuente 4%, GMF 4x1000, UVT, PILA IBC 40%, Cesantías, Prima, FOGAFIN, ETFs UCITS, Sharpe Ratio y Regla del 4%." />
+    <meta property="og:url" content="https://zhent.homes/glosario-financiero-colombia.html" />
+    <meta property="og:image" content="https://zhent.homes/logo.png" />
     <script>
       (function () {
         var saved = localStorage.getItem("kpital_theme") || "light";
@@ -16,18 +23,18 @@
     </script>
     <link rel="stylesheet" href="./portal-pages.css" />
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-5026153133538836" crossorigin="anonymous"></script>
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"DefinedTermSet","name":"Glosario de Matemática Financiera y Normativa Kpital","url":"https://zhent.homes/glosario-financiero-colombia.html"}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"DefinedTermSet","name":"Glosario de Matemática Financiera y Normativa Kpital","url":"https://zhent.homes/glosario-financiero-colombia.html","inLanguage":"es-CO"}</script>
   </head>
   <body>
     <header class="kp-header">
       <div class="kp-header-inner">
         <a class="kp-brand" href="./">
           <span class="kp-brand-badge">K</span>
-          <span>Kpital · Zhent</span>
+          <span>Kpital · Finanzas</span>
         </a>
         <nav class="kp-nav" aria-label="Navegación principal">
           <a href="./" class="">Calculadoras</a>
-          <a href="./guias.html" class="">Guías (12)</a>
+          <a href="./guias.html" class="">Guías (16)</a>
           <a href="./glosario-financiero-colombia.html" class="active">Glosario &amp; Normativa</a>
           <a href="./acerca.html" class="">Acerca de</a>
           <a href="./privacidad.html" class="">Privacidad</a>
@@ -43,52 +50,100 @@
       <article class="kp-card">
         <div class="kp-kicker">Referencia Metodológica &amp; Normativa · 16 Conceptos</div>
         <h1>Glosario de Matemática Financiera, Renta Fija, Tributación y Mercado Bursátil</h1>
+        <div class="kp-meta-row">
+          <span>✍️ Revisado por <strong>Jesús David Caballero</strong></span>
+          <span>🔄 Actualización: 2026-12-22</span>
+        </div>
         <p>
           Compendio técnico abierto con las definiciones, fórmulas matemáticas y parámetros normativos de Colombia utilizados en los simuladores y guías de Kpital.
         </p>
         <h2>Parámetros Normativos y Tributarios de Referencia en Colombia</h2>
-        
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Retención en la Fuente en CDTs y Cuentas de Ahorro — 4.0% sobre intereses brutos</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: Estatuto Tributario de Colombia (Rendimientos Financieros)</div>
-      <div>Reduce un CDT del 11.00% E.A. bruto a ~10.56% E.A. neto antes de inflación.</div>
-    </div>
+        <div class="kp-table-wrap">
+          <table class="kp-table">
+            <thead>
+              <tr>
+                <th>Concepto / Parámetro</th>
+                <th>Tarifa o Tope de Referencia</th>
+                <th>Base Normativa</th>
+                <th>Impacto Práctico</th>
+              </tr>
+            </thead>
+            <tbody>
+              
+    <tr>
+      <td><strong>Retención en la Fuente en CDTs y Cuentas de Ahorro</strong></td>
+      <td>4.0% sobre intereses brutos</td>
+      <td>Estatuto Tributario de Colombia (Rendimientos Financieros)</td>
+      <td>Reduce un CDT del 11.00% E.A. bruto a ~10.56% E.A. neto antes de inflación.</td>
+    </tr>
   
 
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Gravamen a los Movimientos Financieros (GMF / 4x1000) — 0.4% ($4 por cada $1.000 COP) · Exento hasta 350 UVT/mes</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: Artículos 870 a 879 del Estatuto Tributario</div>
-      <div>Mover capital entre cuentas no exentas cuesta ~15 a 20 días de intereses de un CDT.</div>
-    </div>
+    <tr>
+      <td><strong>Gravamen a los Movimientos Financieros (GMF / 4x1000)</strong></td>
+      <td>0.4% ($4 por cada $1.000 COP) · Exento hasta 350 UVT/mes</td>
+      <td>Artículos 870 a 879 del Estatuto Tributario</td>
+      <td>Mover capital entre cuentas no exentas cuesta ~15 a 20 días de intereses de un CDT.</td>
+    </tr>
   
 
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Seguro de Depósitos FOGAFIN — Hasta $50.000.000 COP por titular y entidad inscrita</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: Ley Fogafín · Entidades vigiladas SFC</div>
-      <div>Protege el capital e intereses causados en bancos y compañías de financiamiento inscritas.</div>
-    </div>
+    <tr>
+      <td><strong>Seguro de Depósitos FOGAFIN</strong></td>
+      <td>Hasta $50.000.000 COP por titular y entidad inscrita</td>
+      <td>Ley Fogafín · Entidades vigiladas SFC</td>
+      <td>Protege el capital e intereses causados en bancos y compañías de financiamiento inscritas.</td>
+    </tr>
   
 
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Cotización Seguridad Social Dependiente (Empleado) — 4.0% Salud + 4.0% Pensión (+ 1% a 2% FSP si ≥ 4 SMLMV)</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: Ley 100 de 1993 y reformas pensionales vigentes</div>
-      <div>Descuento mínimo del 8% sobre el salario base; Auxilio de Transporte aplica hasta 2 SMLMV.</div>
-    </div>
+    <tr>
+      <td><strong>Cotización Seguridad Social Dependiente (Empleado)</strong></td>
+      <td>4.0% Salud + 4.0% Pensión (+ 1% a 2% FSP si ≥ 4 SMLMV)</td>
+      <td>Ley 100 de 1993 y reformas pensionales vigentes</td>
+      <td>Descuento mínimo del 8% sobre el salario base; Auxilio de Transporte aplica hasta 2 SMLMV.</td>
+    </tr>
   
 
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Cotización PILA Independiente (Prestación de Servicios) — IBC = 40% de honorarios (mín. 1 SMLMV) · Salud 12.5% + Pensión 16% + ARL</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: normativa PILA / UGPP para trabajadores independientes</div>
-      <div>Representa una carga efectiva cercana al ~11.6% sobre los honorarios brutos en Riesgo I.</div>
-    </div>
+    <tr>
+      <td><strong>Cotización PILA Independiente (Prestación de Servicios)</strong></td>
+      <td>IBC = 40% de honorarios (mín. 1 SMLMV) · Salud 12.5% + Pensión 16% + ARL</td>
+      <td>normativa PILA / UGPP para trabajadores independientes</td>
+      <td>Representa una carga efectiva cercana al ~11.6% sobre los honorarios brutos en Riesgo I.</td>
+    </tr>
   
 
-    <div class="kp-box" style="margin-bottom: 12px;">
-      <strong style="display:block; color: var(--text-primary);">Retención Dividendos Acciones/ETFs EE.UU. vs. Irlanda UCITS — 30% en ETFs domiciliados en EE.UU. (W-8BEN) vs. 15% en ETFs UCITS Irlanda</strong>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0;">Base legal: IRC EE.UU. (NRA Withholding) y Tratado Tributario Irlanda–EE.UU.</div>
-      <div>Los ETFs acumulativos irlandeses (CSPX.L, VUAA.L, CNDX.L) ahorran la mitad del impuesto al dividendo.</div>
-    </div>
+    <tr>
+      <td><strong>Retención Dividendos Acciones/ETFs EE.UU. vs. Irlanda UCITS</strong></td>
+      <td>30% en ETFs domiciliados en EE.UU. (W-8BEN) vs. 15% en ETFs UCITS Irlanda</td>
+      <td>IRC EE.UU. (NRA Withholding) y Tratado Tributario Irlanda–EE.UU.</td>
+      <td>Los ETFs acumulativos irlandeses (CSPX.L, VUAA.L, CNDX.L) ahorran la mitad del impuesto al dividendo.</td>
+    </tr>
   
+
+    <tr>
+      <td><strong>Cesantías e Intereses sobre Cesantías</strong></td>
+      <td>1 mes de salario por año laborado + 12% anual de intereses sobre el saldo</td>
+      <td>Código Sustantivo del Trabajo (Arts. 249–254) y Ley 50 de 1990</td>
+      <td>Los intereses se pagan al trabajador a más tardar el 31 de enero; las cesantías se consignan al fondo antes del 14 de febrero.</td>
+    </tr>
+  
+
+    <tr>
+      <td><strong>Prima de Servicios Legal</strong></td>
+      <td>30 días de salario por año (15 días en junio + 15 días en diciembre)</td>
+      <td>Artículo 306 del Código Sustantivo del Trabajo (Ley 1788 de 2016)</td>
+      <td>Incluye auxilio de transporte si el salario no supera 2 SMLMV y se liquida proporcionalmente por días trabajados.</td>
+    </tr>
+  
+
+    <tr>
+      <td><strong>Sistema Pensional por Pilares (Umbral Contributivo)</strong></td>
+      <td>Cotización obligatoria 16% (hasta 2.3 SMLMV en componente de prima media + excedente en ACCAI)</td>
+      <td>Ley 2381 de 2024 · Reforma Pensional de Colombia</td>
+      <td>Define cómo se combinan semanas cotizadas en Colpensiones y ahorro individual complementario para proyectar la mesada.</td>
+    </tr>
+  
+            </tbody>
+          </table>
+        </div>
       </article>
       
     <section class="kp-card">
@@ -223,29 +278,32 @@
 
     <footer class="kp-footer">
       <div class="kp-footer-inner">
-        <div class="kp-footer-links">
-          <a href="./">Inicio &amp; Calculadoras</a>
-          <a href="./guias.html">Biblioteca de Guías (12)</a>
-          <a href="./glosario-financiero-colombia.html">Glosario &amp; Normativa</a>
-          <a href="./guia-cdt-retefuente-colombia.html">Cómo funciona un CDT en Colombia</a>
-          <a href="./guia-inflacion-rentabilidad-real.html">Rentabilidad Nominal vs. Real</a>
-          <a href="./guia-interes-compuesto-etfs-dca.html">Interés Compuesto, Dollar-Cost Averaging (DCA) y Métricas de Riesgo en ETFs</a>
-          <a href="./guia-nomina-colombia-presupuesto.html">Nómina Legal en Colombia (Dependiente vs. Independiente) y Método 50/30/20</a>
-          <a href="./guia-cuentas-alto-rendimiento-vs-cdt-colombia.html">Cuentas de Alto Rendimiento (Cajitas y Bolsillos Remunerados) vs. CDTs en Colombia</a>
-          <a href="./guia-etfs-acumulativos-ucits-colombia-irlanda.html">ETFs Acumulativos UCITS (Irlanda) vs. ETFs de EE.UU. para Inversionistas en Latinoamérica</a>
-          <a href="./guia-4x1000-gmf-exenciones-colombia.html">Gravamen a los Movimientos Financieros (4x1000 / GMF) en Colombia</a>
-          <a href="./guia-fondo-emergencia-liquidez-escalera-cdts.html">Cómo Construir un Fondo de Emergencia y una Escalera de CDTs (Bond Ladder) sin Perder Liquidez ni Rentabilidad</a>
-          <a href="./guia-tarjetas-credito-tasa-usura-cuotas-colombia.html">Matemática de las Tarjetas de Crédito en Colombia</a>
-          <a href="./guia-declaracion-renta-inversiones-uvt-colombia.html">Tributación Básica de Inversiones en Colombia</a>
-          <a href="./guia-rebalanceo-portafolio-acciones-renta-fija.html">Estrategias de Rebalanceo de Portafolio (Renta Fija COP + Acciones USD)</a>
-          <a href="./guia-libertad-financiera-tasa-retiro-swr-inflacion.html">Matemática del Retiro Patrimonial y la Regla del 4% (SWR) Adaptada a la Inflación y Tasas Reales en Latinoamérica</a>
-          <a href="./acerca.html">Acerca de</a>
-          <a href="./privacidad.html">Política de Privacidad</a>
-          <a href="./terminos.html">Términos de Uso</a>
-          <a href="./contacto.html">Contacto</a>
+        <div class="kp-footer-grid">
+          <div class="kp-footer-col">
+            <strong>Herramientas y Referencia</strong>
+            <a href="./">Inicio &amp; Calculadoras Gratuitas</a>
+            <a href="./guias.html">Biblioteca Completa (16 Guías)</a>
+            <a href="./glosario-financiero-colombia.html">Glosario &amp; Tabla Normativa</a>
+          </div>
+          <div class="kp-footer-col">
+            <strong>Guías Destacadas</strong>
+            <a href="./guia-cdt-retefuente-colombia.html">Cómo funciona un CDT en Colombia</a>
+            <a href="./guia-inflacion-rentabilidad-real.html">Rentabilidad Nominal vs. Real</a>
+            <a href="./guia-interes-compuesto-etfs-dca.html">Interés Compuesto, Dollar-Cost Averaging (DCA) y Métricas de Riesgo en ETFs</a>
+            <a href="./guia-nomina-colombia-presupuesto.html">Nómina Legal en Colombia (Dependiente vs. Independiente) y Método 50/30/20</a>
+            <a href="./guia-cuentas-alto-rendimiento-vs-cdt-colombia.html">Cuentas de Alto Rendimiento (Cajitas y Bolsillos Remunerados) vs. CDTs en Colombia</a>
+            <a href="./guia-etfs-acumulativos-ucits-colombia-irlanda.html">ETFs Acumulativos UCITS (Irlanda) vs. ETFs de EE.UU. para Inversionistas en Latinoamérica</a>
+          </div>
+          <div class="kp-footer-col">
+            <strong>Transparencia y Editorial</strong>
+            <a href="./acerca.html">Acerca de Kpital y Metodología</a>
+            <a href="./privacidad.html">Política de Privacidad y Datos</a>
+            <a href="./terminos.html">Términos de Uso y Descargo</a>
+            <a href="./contacto.html">Contacto (jdcaballeror@udistrital.edu.co)</a>
+          </div>
         </div>
-        <div style="font-size: 0.82rem; color: var(--text-muted);">
-          © 2026 Zhent · Kpital Inteligencia Financiera · Contenido educativo e informativo sobre matemática financiera; no constituye asesoría financiera regulada.
+        <div style="font-size: 0.82rem; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 12px;">
+          © 2026 Kpital Inteligencia Financiera · Autor y editor: Jesús David Caballero (Bogotá D.C., Colombia). Contenido estrictamente educativo e informativo sobre matemática financiera; no constituye asesoría financiera regulada.
         </div>
       </div>
     </footer>

@@ -62,16 +62,17 @@ export function PublicContactView() {
           <strong>Canales del Publicador ({SITE_INFO.publisher}):</strong>
           <ul style={{ margin: "8px 0 0 18px", padding: 0 }}>
             <li>
+              Editor responsable: <strong>{SITE_INFO.authorName}</strong> ({SITE_INFO.authorRole})
+            </li>
+            <li>
+              Correo editorial y soporte:{" "}
+              <a href={`mailto:${SITE_INFO.contactEmail}`}>{SITE_INFO.contactEmail}</a>
+            </li>
+            <li>
               Sitio oficial: <a href={SITE_INFO.domain}>{SITE_INFO.domain}</a>
             </li>
             <li>
-              Repositorio y reportes técnicos:{" "}
-              <a href={SITE_INFO.githubUrl} target="_blank" rel="noopener noreferrer">
-                {SITE_INFO.githubUrl}
-              </a>
-            </li>
-            <li>
-              Versión estática directa: <a href="./contacto.html">contacto.html</a>
+              Tiempo estimado de respuesta: <strong>24 a 48 horas hábiles</strong>
             </li>
           </ul>
         </div>
@@ -81,21 +82,31 @@ export function PublicContactView() {
         <h2 style={{ margin: "0 0 12px", fontSize: "1.15rem" }}>Enviar un Mensaje</h2>
         {submitted ? (
           <div className="public-formula-box" style={{ borderLeftColor: "var(--gain)" }}>
-            <strong>¡Gracias por tu mensaje, {name}!</strong>
+            <strong>¡Gracias por escribirnos, {name}!</strong>
             <p style={{ margin: "8px 0 12px" }}>
-              Hemos registrado los detalles de tu consulta sobre <em>{topic}</em>. Si deseas además
-              abrir un ticket técnico directo en el repositorio oficial, puedes hacerlo aquí:
+              Tu mensaje sobre <em>{topic}</em> quedó listo para envío directo al correo editorial (
+              <code>{SITE_INFO.contactEmail}</code>):
             </p>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               <a
-                href={`${SITE_INFO.githubUrl}/issues/new?title=${encodeURIComponent(`[Contacto Web] ${topic}`)}&body=${encodeURIComponent(`De: ${name} (${email})\n\n${message}`)}`}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={`mailto:${SITE_INFO.contactEmail}?subject=${encodeURIComponent(`[Kpital Web] ${topic}`)}&body=${encodeURIComponent(`Nombre: ${name}\nCorreo: ${email}\nMotivo: ${topic}\n\n${message}`)}`}
                 className="public-login-btn"
                 style={{ textDecoration: "none" }}
               >
-                Abrir ticket directo en GitHub ↗
+                ✉️ Abrir en mi correo
               </a>
+              <button
+                type="button"
+                className="public-theme-btn"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    `Para: ${SITE_INFO.contactEmail}\nAsunto: [Kpital Web] ${topic}\nDe: ${name} (${email})\n\n${message}`
+                  );
+                  toast.success("Consulta copiada al portapapeles");
+                }}
+              >
+                📋 Copiar mensaje
+              </button>
               <button
                 type="button"
                 className="public-theme-btn"

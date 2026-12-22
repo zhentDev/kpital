@@ -94,55 +94,59 @@ export default function PublicPortal({ isCheckingSession = false }) {
           </button>
 
           <nav className="public-nav" aria-label="Navegación principal">
-            <button
-              type="button"
+            <a
+              href="./"
               className={`public-nav-btn ${activeView === "home" ? "active" : ""}`}
-              onClick={() => navigateView("home")}
+              style={{ textDecoration: "none" }}
+              onClick={(e) => {
+                e.preventDefault();
+                navigateView("home");
+              }}
             >
               Calculadoras
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="./guias.html"
               className={`public-nav-btn ${activeView === "guides" ? "active" : ""}`}
-              onClick={() => navigateView("guides")}
+              style={{ textDecoration: "none" }}
             >
               Guías ({PUBLIC_GUIDES.length})
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="./glosario-financiero-colombia.html"
               className={`public-nav-btn ${activeView === "glossary" ? "active" : ""}`}
-              onClick={() => navigateView("glossary")}
+              style={{ textDecoration: "none" }}
             >
-              Glosario & Normativa
-            </button>
-            <button
-              type="button"
+              Glosario &amp; Normativa
+            </a>
+            <a
+              href="./acerca.html"
               className={`public-nav-btn ${activeView === "about" ? "active" : ""}`}
-              onClick={() => navigateView("about")}
+              style={{ textDecoration: "none" }}
             >
               Acerca de
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="./privacidad.html"
               className={`public-nav-btn ${activeView === "privacy" ? "active" : ""}`}
-              onClick={() => navigateView("privacy")}
+              style={{ textDecoration: "none" }}
             >
               Privacidad
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="./terminos.html"
               className={`public-nav-btn ${activeView === "terms" ? "active" : ""}`}
-              onClick={() => navigateView("terms")}
+              style={{ textDecoration: "none" }}
             >
               Términos
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="./contacto.html"
               className={`public-nav-btn ${activeView === "contact" ? "active" : ""}`}
-              onClick={() => navigateView("contact")}
+              style={{ textDecoration: "none" }}
             >
               Contacto
-            </button>
+            </a>
           </nav>
 
           <div className="public-actions">
@@ -287,13 +291,13 @@ export default function PublicPortal({ isCheckingSession = false }) {
                     deflactación por IPC, métricas de riesgo bursátil y seguridad social.
                   </p>
                 </div>
-                <button
-                  type="button"
+                <a
+                  href="./glosario-financiero-colombia.html"
                   className="public-tab-btn"
-                  onClick={() => navigateView("glossary")}
+                  style={{ textDecoration: "none" }}
                 >
                   Ver todos los términos →
-                </button>
+                </a>
               </div>
 
               <div className="public-grid-2">
@@ -436,23 +440,73 @@ export default function PublicPortal({ isCheckingSession = false }) {
       {/* ── Crawl-friendly Semantic Footer ───────────────────────────────── */}
       <footer className="public-footer">
         <div className="public-footer-inner">
-          <div className="public-footer-links" aria-label="Enlaces legales y educativos">
-            <a href="./guias.html">Biblioteca de Guías ({PUBLIC_GUIDES.length})</a>
-            <a href="./glosario-financiero-colombia.html">Glosario & Normativa</a>
-            {PUBLIC_GUIDES.map((g) => (
-              <a key={g.slug} href={`./${g.slug}`}>
-                {g.title.split(":")[0]}
-              </a>
-            ))}
-            <a href="./acerca.html">Acerca de Kpital</a>
-            <a href="./privacidad.html">Política de Privacidad</a>
-            <a href="./terminos.html">Términos de Uso y Descargo</a>
-            <a href="./contacto.html">Contacto</a>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+              gap: "18px 28px",
+              marginBottom: 16,
+            }}
+          >
+            <div>
+              <strong style={{ display: "block", marginBottom: 8, fontSize: "0.84rem" }}>
+                Herramientas y Referencia
+              </strong>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                <a href="./" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Simuladores y Calculadoras Abiertas
+                </a>
+                <a href="./guias.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Biblioteca Completa ({PUBLIC_GUIDES.length} Guías)
+                </a>
+                <a href="./glosario-financiero-colombia.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Glosario Técnico &amp; Tabla Normativa
+                </a>
+              </div>
+            </div>
+
+            <div>
+              <strong style={{ display: "block", marginBottom: 8, fontSize: "0.84rem" }}>
+                Guías Más Consultadas
+              </strong>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                {PUBLIC_GUIDES.slice(0, 6).map((g) => (
+                  <a
+                    key={g.slug}
+                    href={`./${g.slug}`}
+                    style={{ color: "var(--text-secondary)", textDecoration: "none" }}
+                  >
+                    {g.title.split(":")[0]}
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <strong style={{ display: "block", marginBottom: 8, fontSize: "0.84rem" }}>
+                Transparencia y Editorial
+              </strong>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                <a href="./acerca.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Acerca de Kpital y Metodología
+                </a>
+                <a href="./privacidad.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Política de Privacidad y Cookies
+                </a>
+                <a href="./terminos.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Términos de Uso y Descargo Financiero
+                </a>
+                <a href="./contacto.html" style={{ color: "var(--text-secondary)", textDecoration: "none" }}>
+                  Contacto Editorial ({SITE_INFO.contactEmail})
+                </a>
+              </div>
+            </div>
           </div>
-          <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
-            © {new Date().getFullYear()} {SITE_INFO.publisher} ({SITE_INFO.domain}). Contenido
-            estrictamente educativo e informativo sobre matemática financiera; no constituye asesoría
-            financiera personalizada ni captación de recursos.
+          <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", lineHeight: 1.5, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+            © {new Date().getFullYear()} {SITE_INFO.publisher} ({SITE_INFO.domain}) · Autor y editor:{" "}
+            <strong>{SITE_INFO.authorName}</strong>. Contenido estrictamente educativo e informativo
+            sobre matemática financiera; no constituye asesoría financiera personalizada ni captación
+            de recursos.
           </div>
         </div>
       </footer>
