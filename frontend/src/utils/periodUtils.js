@@ -48,28 +48,42 @@ export function getEffectivePayDate(year, month, scheduledDay = 25) {
  * If payDay is provided (e.g. 25), the financial month begins on the effective pay date:
  * If today >= effective pay date of current month, the period is the funding cycle for the upcoming month (YYYY-MM).
  */
-export function getCurrentPeriod(payDay = null) {
+export function getCurrentPeriod(payDay = null, periodStartDates = null) {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth() + 1;
+  const todayStr = `${y}-${String(m).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  let resolved = `${y}-${String(m).padStart(2, "0")}`;
 
   if (payDay) {
     const effPayDate = getEffectivePayDate(y, m, payDay);
-    // Compare YYYY-MM-DD
-    const todayStr = `${y}-${String(m).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const effStr = `${effPayDate.getFullYear()}-${String(effPayDate.getMonth() + 1).padStart(2, "0")}-${String(effPayDate.getDate()).padStart(2, "0")}`;
 
     if (todayStr >= effStr) {
       // We have reached the payday, funding the next calendar month!
       const nextMonthDate = new Date(y, m, 1);
-      return `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}`;
-    } else {
-      // Still in current month cycle
-      return `${y}-${String(m).padStart(2, "0")}`;
+      resolved = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}`;
     }
   }
 
-  return `${y}-${String(m).padStart(2, "0")}`;
+  // Respect per-period early start dates (e.g. payroll/prima paid early before normal payDay)
+  if (periodStartDates && typeof periodStartDates === "object") {
+    Object.entries(periodStartDates).forEach(([perKey, startIso]) => {
+      if (
+        typeof perKey === "string" &&
+        /^\d{4}-\d{2}$/.test(perKey) &&
+        typeof startIso === "string" &&
+        startIso.length >= 10 &&
+        todayStr >= startIso.slice(0, 10) &&
+        perKey > resolved
+      ) {
+        resolved = perKey;
+      }
+    });
+  }
+
+  return resolved;
 }
 
 /**
@@ -88,7 +102,12 @@ export function formatPeriodName(periodStr) {
 /**
  * Formats period with exact salary cycle date range (e.g. "Octubre 2026 (23 Oct - 24 Nov)")
  */
-export function formatPeriodWithCycleRange(periodStr, payDay = 25, customPayDate = null) {
+export function formatPeriodWithCycleRange(
+  periodStr,
+  payDay = 25,
+  customPayDate = null,
+  periodStartDates = null
+) {
   if (!periodStr || typeof periodStr !== "string" || !periodStr.includes("-")) {
     return periodStr || "";
   }
@@ -97,14 +116,30 @@ export function formatPeriodWithCycleRange(periodStr, payDay = 25, customPayDate
 
   const monthName = MONTH_NAMES_ES[m - 1] || "";
 
-  // The cycle funding this month starts on the effective payday of the PREVIOUS month
-  const prevDate = new Date(y, m - 2, 1);
-  const startEffPayDate = customPayDate
-    ? new Date(customPayDate)
-    : getEffectivePayDate(prevDate.getFullYear(), prevDate.getMonth() + 1, payDay);
+  const parseLocalDate = (isoStr) => {
+    if (!isoStr || typeof isoStr !== "string") return null;
+    const parts = isoStr.slice(0, 10).split("-").map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  };
 
-  // Cycle ends the day before the NEXT effective payday
-  const endEffPayDate = getEffectivePayDate(y, m, payDay);
+  // The cycle funding this month starts on the per-period custom start date if defined,
+  // otherwise customPayDate or the effective payday of the PREVIOUS month
+  const prevDate = new Date(y, m - 2, 1);
+  const perPeriodStart = periodStartDates && periodStartDates[periodStr]
+    ? parseLocalDate(periodStartDates[periodStr])
+    : null;
+  const startEffPayDate =
+    perPeriodStart ||
+    (customPayDate ? parseLocalDate(customPayDate) || new Date(customPayDate) : null) ||
+    getEffectivePayDate(prevDate.getFullYear(), prevDate.getMonth() + 1, payDay);
+
+  // Cycle ends the day before the NEXT period's custom start date (if set) or next effective payday
+  const nextPeriodStr = getNextPeriod(periodStr);
+  const nextCustomStart = periodStartDates && periodStartDates[nextPeriodStr]
+    ? parseLocalDate(periodStartDates[nextPeriodStr])
+    : null;
+  const endEffPayDate = nextCustomStart || getEffectivePayDate(y, m, payDay);
   const cycleEndDate = new Date(endEffPayDate);
   cycleEndDate.setDate(cycleEndDate.getDate() - 1);
 

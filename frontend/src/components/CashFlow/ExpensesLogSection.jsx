@@ -185,10 +185,18 @@ export default function ExpensesLogSection({
       });
   }, [creditCardPayments, expensesLog, activePeriod]);
 
-  // Combined sorted activity feed: preserves all 73 individual transactions from the cash flow SSOT
+  // Combined sorted activity feed: Standalone movements + direct Card Payments (no duplicate split children)
   const combinedActivities = useMemo(() => {
-    return sortMovementsByDateTimeDesc(standaloneExpenses);
-  }, [standaloneExpenses]);
+    const standalonePayments = periodPayments.filter((p) => {
+      const pAmt = Number(p.amount) || 0;
+      const childrenSum = standaloneExpenses
+        .filter((e) => e.creditCardPaymentId === p.id || e.splitParentId === p.id)
+        .reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+      // Only include card payment row if it is not already fully expanded as split child expenses
+      return childrenSum < Math.max(1, pAmt - 1);
+    });
+    return sortMovementsByDateTimeDesc([...standaloneExpenses, ...standalonePayments]);
+  }, [standaloneExpenses, periodPayments]);
 
   const pendingLoans = useMemo(() => {
     return standaloneExpenses.filter((tx) => tx.isLoan && tx.loanStatus !== "settled");

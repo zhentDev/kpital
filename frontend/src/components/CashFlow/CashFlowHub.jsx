@@ -95,6 +95,7 @@ export default function CashFlowHub() {
     deleteDebt,
     recordDebtPayment,
     deleteDebtPayment,
+    startNextPeriodEarly,
     syncFromFixedIncome,
     syncFromPortfolio,
   } = useCashFlowStore();
@@ -243,6 +244,8 @@ export default function CashFlowHub() {
   const [defaultDebtType, setDefaultDebtType] = useState("payable");
   const [debtPaymentModalOpen, setDebtPaymentModalOpen] = useState(false);
   const [selectedDebtForPayment, setSelectedDebtForPayment] = useState(null);
+  const [earlyCutoffModalOpen, setEarlyCutoffModalOpen] = useState(false);
+  const [earlyCutoffDate, setEarlyCutoffDate] = useState("");
   const [showSankey, setShowSankey] = useState(true);
   const [showLiquidity, setShowLiquidity] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -1105,7 +1108,7 @@ export default function CashFlowHub() {
               }}
               title={`Ciclo salarial financiado por la nómina de ${payrollAccount?.name || "Nómina"}`}
             >
-              📅 {formatPeriodWithCycleRange(activePeriod, payrollAccount?.payDay || 25, payrollAccount?.customPayDate)}
+              📅 {formatPeriodWithCycleRange(activePeriod, payrollAccount?.payDay || 25, payrollAccount?.customPayDate, payrollAccount?.periodStartDates)}
             </span>
 
             <button
@@ -1126,6 +1129,46 @@ export default function CashFlowHub() {
               ▶
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const salaryCredits = (expensesLog || [])
+                .filter(
+                  (tx) =>
+                    (tx.period || activePeriod) === activePeriod &&
+                    (tx.type === "credit" || tx.budgetItemType === "income") &&
+                    (tx.budgetItemId === "in_salary" ||
+                      (tx.budgetItemName || "").toLowerCase().includes("salario") ||
+                      (tx.budgetItemName || "").toLowerCase().includes("nómina")) &&
+                    String(tx.date || "").startsWith(activePeriod)
+                )
+                .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+              const now = new Date();
+              const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+              setEarlyCutoffDate(salaryCredits[0]?.date?.slice(0, 10) || todayIso);
+              setEarlyCutoffModalOpen(true);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "7px 12px",
+              borderRadius: "10px",
+              border: isLight ? "1px solid rgba(217, 119, 6, 0.35)" : "1px solid rgba(251, 191, 36, 0.35)",
+              background: isLight ? "rgba(254, 243, 199, 0.85)" : "rgba(245, 158, 11, 0.12)",
+              color: isLight ? "#92400e" : "#fcd34d",
+              fontSize: "0.78rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+              whiteSpace: "nowrap",
+            }}
+            title={`¿Te pagaron nómina o prima antes del día ${payrollAccount?.payDay || 25}? Inicia ${formatPeriodName(getNextPeriod(activePeriod))} desde una fecha adelantada`}
+          >
+            <span>⚡</span>
+            <span>Adelantar Corte</span>
+          </button>
 
           {/* Currency Toggle with Real Live TRM Indicator */}
           <div className="cashflow-currency-toggle">
@@ -3500,6 +3543,270 @@ export default function CashFlowHub() {
           fxRate={fxRate}
         />
       )}
+
+      {/* ── 21. Early Period Cutover Modal (Adelantar inicio del mes siguiente) ── */}
+      {earlyCutoffModalOpen && (() => {
+        const nextPeriodId = getNextPeriod(activePeriod);
+        const payrollCandidates = (expensesLog || [])
+          .filter(
+            (tx) =>
+              (tx.period || activePeriod) === activePeriod &&
+              (tx.type === "credit" || tx.budgetItemType === "income") &&
+              (tx.budgetItemId === "in_salary" ||
+                (tx.budgetItemName || "").toLowerCase().includes("salario") ||
+                (tx.budgetItemName || "").toLowerCase().includes("nómina"))
+          )
+          .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+
+        const matchingMovements = (expensesLog || []).filter((tx) => {
+          const txPer = tx.period || activePeriod;
+          const txDate = String(tx.date || "").slice(0, 10);
+          return txPer === activePeriod && earlyCutoffDate && txDate >= earlyCutoffDate;
+        });
+        const matchingPayments = (creditCardPayments || []).filter((p) => {
+          const pPer = p.period || activePeriod;
+          const pDate = String(p.date || "").slice(0, 10);
+          return pPer === activePeriod && earlyCutoffDate && pDate >= earlyCutoffDate;
+        });
+
+        const isSalaryCredit = (tx) =>
+          (tx.type === "credit" || tx.budgetItemType === "income") &&
+          (tx.budgetItemId === "in_salary" ||
+            (tx.budgetItemName || "").toLowerCase().includes("salario") ||
+            (tx.budgetItemName || "").toLowerCase().includes("nómina"));
+
+        const movingSalary = matchingMovements
+          .filter(isSalaryCredit)
+          .reduce((acc, tx) => acc + (Number(tx.amount) || 0), 0);
+        const remainingSalary = (expensesLog || [])
+          .filter((tx) => {
+            const txPer = tx.period || activePeriod;
+            const txDate = String(tx.date || "").slice(0, 10);
+            return txPer === activePeriod && isSalaryCredit(tx) && (!earlyCutoffDate || txDate < earlyCutoffDate);
+          })
+          .reduce((acc, tx) => acc + (Number(tx.amount) || 0), 0);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setEarlyCutoffModalOpen(false)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 9999,
+              background: isLight ? "rgba(15, 23, 42, 0.45)" : "rgba(2, 6, 23, 0.75)",
+              backdropFilter: "blur(6px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "100%",
+                maxWidth: "520px",
+                borderRadius: "18px",
+                background: isLight ? "#ffffff" : "#0f172a",
+                color: isLight ? "#0f172a" : "#f8fafc",
+                border: isLight ? "1px solid rgba(15, 23, 42, 0.12)" : "1px solid rgba(255, 255, 255, 0.12)",
+                boxShadow: isLight ? "0 20px 50px rgba(15, 23, 42, 0.18)" : "0 24px 60px rgba(0, 0, 0, 0.65)",
+                padding: "24px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginBottom: "14px" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: isLight ? "#0f172a" : "#f8fafc" }}>
+                    ⚡ Adelantar Inicio de {formatPeriodName(nextPeriodId)}
+                  </h3>
+                  <p style={{ margin: "6px 0 0", fontSize: "0.84rem", lineHeight: 1.45, color: isLight ? "#475569" : "#94a3b8" }}>
+                    Si recibiste tu nómina o prima antes del día {payrollAccount?.payDay || 25}, elige desde qué fecha arranca{" "}
+                    <strong style={{ color: isLight ? "#0f172a" : "#f8fafc" }}>{formatPeriodName(nextPeriodId)}</strong>.
+                    Moveremos automáticamente los movimientos y pagos de tarjeta desde esa fecha y ajustaremos el salario de ambos meses.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEarlyCutoffModalOpen(false)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: isLight ? "#64748b" : "#94a3b8",
+                    fontSize: "1.2rem",
+                    cursor: "pointer",
+                    padding: "2px 6px",
+                    lineHeight: 1,
+                  }}
+                  aria-label="Cerrar"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {payrollCandidates.length > 0 && (
+                <div style={{ marginBottom: "14px" }}>
+                  <div style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.4px", color: isLight ? "#64748b" : "#94a3b8", marginBottom: "6px" }}>
+                    Nóminas detectadas en {formatPeriodName(activePeriod)}:
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                    {payrollCandidates.map((cand) => {
+                      const dStr = String(cand.date || "").slice(0, 10);
+                      const isSelected = earlyCutoffDate === dStr;
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => setEarlyCutoffDate(dStr)}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: "10px",
+                            fontSize: "0.78rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            border: isSelected
+                              ? "1px solid #f59e0b"
+                              : isLight
+                                ? "1px solid rgba(15, 23, 42, 0.14)"
+                                : "1px solid rgba(255, 255, 255, 0.14)",
+                            background: isSelected
+                              ? isLight
+                                ? "rgba(254, 243, 199, 0.95)"
+                                : "rgba(245, 158, 11, 0.22)"
+                              : isLight
+                                ? "#f8fafc"
+                                : "rgba(255, 255, 255, 0.04)",
+                            color: isSelected
+                              ? isLight
+                                ? "#92400e"
+                                : "#fcd34d"
+                              : isLight
+                                ? "#334155"
+                                : "#cbd5e1",
+                          }}
+                        >
+                          💼 {dStr} · {formatCashFlowMoney(cand.amount, currency, fxRate)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginBottom: "16px" }}>
+                <label
+                  htmlFor="early-cutoff-date-input"
+                  style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "6px", color: isLight ? "#1e293b" : "#e2e8f0" }}
+                >
+                  Fecha de inicio de {formatPeriodName(nextPeriodId)} (incluida):
+                </label>
+                <input
+                  id="early-cutoff-date-input"
+                  type="date"
+                  value={earlyCutoffDate}
+                  onChange={(e) => setEarlyCutoffDate(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    border: isLight ? "1px solid rgba(15, 23, 42, 0.18)" : "1px solid rgba(255, 255, 255, 0.16)",
+                    background: isLight ? "#f8fafc" : "rgba(15, 23, 42, 0.9)",
+                    color: isLight ? "#0f172a" : "#f8fafc",
+                    fontSize: "0.92rem",
+                    fontWeight: 600,
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+
+              <div
+                style={{
+                  borderRadius: "12px",
+                  padding: "12px 14px",
+                  marginBottom: "18px",
+                  background: isLight ? "#f8fafc" : "rgba(255, 255, 255, 0.04)",
+                  border: isLight ? "1px solid rgba(15, 23, 42, 0.08)" : "1px solid rgba(255, 255, 255, 0.08)",
+                  fontSize: "0.82rem",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                }}
+              >
+                <div style={{ fontWeight: 700, color: isLight ? "#0f172a" : "#f8fafc" }}>
+                  Vista previa del corte ({earlyCutoffDate || "sin fecha"}):
+                </div>
+                <div style={{ color: isLight ? "#334155" : "#cbd5e1" }}>
+                  • Movimientos a trasladar a <strong>{formatPeriodName(nextPeriodId)}</strong>:{" "}
+                  <strong>{matchingMovements.length}</strong>
+                </div>
+                <div style={{ color: isLight ? "#334155" : "#cbd5e1" }}>
+                  • Pagos de tarjeta a trasladar: <strong>{matchingPayments.length}</strong>
+                </div>
+                {(remainingSalary > 0 || movingSalary > 0) && (
+                  <div style={{ color: isLight ? "#334155" : "#cbd5e1" }}>
+                    • Nómina: <strong>{formatCashFlowMoney(remainingSalary, currency, fxRate)}</strong> queda en{" "}
+                    {formatPeriodName(activePeriod)} ·{" "}
+                    <strong style={{ color: isLight ? "#059669" : "#34d399" }}>
+                      {formatCashFlowMoney(movingSalary, currency, fxRate)}
+                    </strong>{" "}
+                    pasa a {formatPeriodName(nextPeriodId)}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setEarlyCutoffModalOpen(false)}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: "10px",
+                    border: isLight ? "1px solid rgba(15, 23, 42, 0.16)" : "1px solid rgba(255, 255, 255, 0.16)",
+                    background: "transparent",
+                    color: isLight ? "#334155" : "#cbd5e1",
+                    fontSize: "0.84rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!earlyCutoffDate}
+                  onClick={() => {
+                    if (!earlyCutoffDate) return;
+                    const res = startNextPeriodEarly({
+                      fromPeriod: activePeriod,
+                      targetPeriod: nextPeriodId,
+                      cutoffDate: earlyCutoffDate,
+                    });
+                    toast.success(
+                      `⚡ ${formatPeriodName(nextPeriodId)} iniciado desde ${earlyCutoffDate} (${res?.movedMovements || 0} movimientos y ${res?.movedPayments || 0} pagos de tarjeta movidos).`,
+                      { duration: 5000 }
+                    );
+                    setEarlyCutoffModalOpen(false);
+                  }}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: "10px",
+                    border: "none",
+                    background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                    color: "#ffffff",
+                    fontSize: "0.84rem",
+                    fontWeight: 700,
+                    cursor: earlyCutoffDate ? "pointer" : "not-allowed",
+                    opacity: earlyCutoffDate ? 1 : 0.5,
+                  }}
+                >
+                  ⚡ Iniciar {formatPeriodName(nextPeriodId)}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

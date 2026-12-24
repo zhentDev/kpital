@@ -26,7 +26,7 @@ import {
   fetchCashFlowData,
   syncCashFlowStateApi,
 } from "../api/client";
-import { getCurrentPeriod } from "../utils/periodUtils";
+import { getCurrentPeriod, getPrevPeriod } from "../utils/periodUtils";
 import { sortMovementsByDateTimeDesc } from "../utils/cashFlowFormatters";
 import { useFixedIncomeStore } from "./fixedIncomeStore";
 import { isMainOwnerUser, getCurrentUserEmail, useAuthStore } from "./authStore";
@@ -366,7 +366,11 @@ export const useCashFlowStore = create(
             DEFAULT_PAYROLL_ACCOUNT.payDay ||
             25,
         );
-        const currentCalPeriod = getCurrentPeriod(configuredPayDay);
+        const mergedPeriodStartDates = {
+          ...(cachedLocal?.payrollAccount?.periodStartDates || {}),
+          ...(source?.payrollAccount?.periodStartDates || {}),
+        };
+        const currentCalPeriod = getCurrentPeriod(configuredPayDay, mergedPeriodStartDates);
 
         // El sistema de ingresos está activo únicamente a partir del pago del 23 de Octubre de 2026 (ciclo 2026-11: 23 Oct - 24 Nov)
         const rawStartP = source?.startPeriod || cachedLocal?.startPeriod || INCOME_SYSTEM_START_PERIOD;
@@ -1342,6 +1346,25 @@ export const useCashFlowStore = create(
           allocationModel: activeAllocationModel,
         };
 
+        // Apply any persisted early-cutover dates to incoming movements/payments (e.g. mobile notifications still tagged with prev period)
+        const earlyCutoverEntries = Object.entries(mergedPeriodStartDates).filter(
+          ([perKey, startIso]) => /^\d{4}-\d{2}$/.test(perKey) && typeof startIso === "string" && startIso.length >= 10,
+        );
+        const applyEarlyCutoverPeriod = (item) => {
+          if (!item || earlyCutoverEntries.length === 0) return item;
+          const itemDate = String(item.date || "").slice(0, 10);
+          if (!itemDate) return item;
+          for (const [targetPer, cutoffIso] of earlyCutoverEntries) {
+            const prevPer = getPrevPeriod(targetPer);
+            if (item.period === prevPer && itemDate >= cutoffIso.slice(0, 10)) {
+              return { ...item, period: targetPer };
+            }
+          }
+          return item;
+        };
+        const normalizedExpensesLog = sanitizedExpensesLog.map(applyEarlyCutoverPeriod);
+        const normalizedCardPayments = sanitizedCreditCardPayments.map(applyEarlyCutoverPeriod);
+
         const resolvedState = {
           startPeriod: startP,
           activePeriod: activeP,
@@ -1354,16 +1377,17 @@ export const useCashFlowStore = create(
             ...DEFAULT_PAYROLL_ACCOUNT,
             ...(cachedLocal?.payrollAccount || {}),
             ...(source?.payrollAccount || {}),
+            periodStartDates: mergedPeriodStartDates,
             activeFromDate: "2026-10-23",
           },
           creditCards: syncedCreditCards,
           creditPurchases: sanitizedCreditPurchases,
-          creditCardPayments: sanitizedCreditCardPayments,
+          creditCardPayments: normalizedCardPayments,
           deletedCreditCardPaymentIds: combinedDeletedPaymentIds,
           deletedCreditPurchaseIds: combinedDeletedPurchaseIds,
-          expensesLog: sanitizedExpensesLog,
+          expensesLog: normalizedExpensesLog,
           deletedExpenseIds: combinedDeletedIds,
-          debts: syncExpenseLoansToDebts(sanitizedExpensesLog, mergedDebts),
+          debts: syncExpenseLoansToDebts(normalizedExpensesLog, mergedDebts),
           deletedDebtIds: combinedDeletedDebtIds,
           inflows: activeInflows,
           needs: activeNeeds,
@@ -3673,6 +3697,125 @@ export const useCashFlowStore = create(
         get().syncStateWithBackend();
       },
 
+      // ── Early Period Cutover (Adelantar inicio del siguiente mes por pago temprano de nómina/prima) ──
+      startNextPeriodEarly: ({ fromPeriod, targetPeriod, cutoffDate }) => {
+        if (!fromPeriod || !targetPeriod || !cutoffDate || fromPeriod === targetPeriod) return { movedMovements: 0, movedPayments: 0 };
+
+        const state = get();
+        let movedMovements = 0;
+        let movedPayments = 0;
+
+        // 1. Re-tag movements from `fromPeriod` with date >= `cutoffDate` into `targetPeriod`
+        const updatedExpenses = (state.expensesLog || []).map((tx) => {
+          const txPeriod = tx.period || fromPeriod;
+          const txDate = String(tx.date || "").slice(0, 10);
+          if (txPeriod === fromPeriod && txDate && txDate >= cutoffDate) {
+            movedMovements += 1;
+            return { ...tx, period: targetPeriod };
+          }
+          return tx;
+        });
+
+        // 2. Re-tag credit card payments from `fromPeriod` with date >= `cutoffDate` into `targetPeriod`
+        const updatedCardPayments = (state.creditCardPayments || []).map((p) => {
+          const pPeriod = p.period || fromPeriod;
+          const pDate = String(p.date || "").slice(0, 10);
+          if (pPeriod === fromPeriod && pDate && pDate >= cutoffDate) {
+            movedPayments += 1;
+            return { ...p, period: targetPeriod };
+          }
+          return p;
+        });
+
+        // 3. Save current snapshot and prepare both `fromPeriod` and `targetPeriod` envelopes
+        const currentSnapshot = {
+          inflows: state.inflows,
+          needs: state.needs,
+          wants: state.wants,
+          wealth: state.wealth,
+          customRatios: state.customRatios,
+          allocationModel: state.allocationModel,
+        };
+
+        const updatedPeriodsData = cleanLegacyPeriods({
+          ...state.periodsData,
+          [state.activePeriod]: currentSnapshot,
+        });
+
+        const fromData = updatedPeriodsData[fromPeriod] || currentSnapshot;
+        const targetData = updatedPeriodsData[targetPeriod] || {
+          inflows: getRecurringItems(fromData.inflows || state.inflows, targetPeriod),
+          needs: getRecurringItems(fromData.needs || state.needs, targetPeriod),
+          wants: getRecurringItems(fromData.wants || state.wants, targetPeriod),
+          wealth: getRecurringItems(fromData.wealth || state.wealth, targetPeriod),
+          customRatios: fromData.customRatios || state.customRatios,
+          allocationModel: fromData.allocationModel || state.allocationModel,
+        };
+
+        // 4. Recalculate `in_salary` cleanly for both periods if salary credits exist in each
+        const sumSalaryForPeriod = (per) =>
+          updatedExpenses
+            .filter(
+              (tx) =>
+                tx.period === per &&
+                (tx.type === "credit" || tx.budgetItemType === "income") &&
+                (tx.budgetItemId === "in_salary" ||
+                  (tx.budgetItemName || "").toLowerCase().includes("salario") ||
+                  (tx.budgetItemName || "").toLowerCase().includes("nómina"))
+            )
+            .reduce((acc, tx) => acc + (Number(tx.amount) || 0), 0);
+
+        const fromSalary = sumSalaryForPeriod(fromPeriod);
+        const targetSalary = sumSalaryForPeriod(targetPeriod);
+
+        const applySalary = (inflowsList, newSalary) => {
+          if (newSalary <= 0) return inflowsList;
+          return (inflowsList || []).map((inf) =>
+            inf.id === "in_salary" || inf.category === "salary"
+              ? { ...inf, amount: newSalary }
+              : inf
+          );
+        };
+
+        const nextFromInflows = applySalary(fromData.inflows || state.inflows, fromSalary);
+        const nextTargetInflows = applySalary(targetData.inflows || state.inflows, targetSalary);
+
+        updatedPeriodsData[fromPeriod] = {
+          ...fromData,
+          inflows: nextFromInflows,
+        };
+        updatedPeriodsData[targetPeriod] = {
+          ...targetData,
+          inflows: nextTargetInflows,
+        };
+
+        // 5. Persist custom start date for targetPeriod inside payrollAccount.periodStartDates
+        const updatedPayrollAccount = {
+          ...(state.payrollAccount || {}),
+          periodStartDates: {
+            ...((state.payrollAccount && state.payrollAccount.periodStartDates) || {}),
+            [targetPeriod]: cutoffDate,
+          },
+        };
+
+        set({
+          activePeriod: targetPeriod,
+          inflows: nextTargetInflows,
+          needs: updatedPeriodsData[targetPeriod].needs,
+          wants: updatedPeriodsData[targetPeriod].wants,
+          wealth: updatedPeriodsData[targetPeriod].wealth,
+          customRatios: updatedPeriodsData[targetPeriod].customRatios,
+          allocationModel: updatedPeriodsData[targetPeriod].allocationModel,
+          expensesLog: updatedExpenses,
+          creditCardPayments: updatedCardPayments,
+          payrollAccount: updatedPayrollAccount,
+          periodsData: updatedPeriodsData,
+        });
+
+        get().syncStateWithBackend();
+        return { movedMovements, movedPayments, fromSalary, targetSalary };
+      },
+
       // ── Salary Adjustment with Forward Cascade ──────────────────────
       recordSalaryAdjustment: ({
         contractType = "dependent",
@@ -4289,7 +4432,7 @@ export const useCashFlowStore = create(
       syncFromFixedIncome: (accounts = [], cdts = [], fxRate = 4150) => {
         const curState = get();
         const payDay = Number(curState.payrollAccount?.payDay || DEFAULT_PAYROLL_ACCOUNT.payDay || 25);
-        const currentCalPeriod = getCurrentPeriod(payDay);
+        const currentCalPeriod = getCurrentPeriod(payDay, curState.payrollAccount?.periodStartDates);
         // Never overwrite historical snapshots when the user is inspecting a closed past period (e.g. 2026-11)
         if (curState.activePeriod && curState.activePeriod < currentCalPeriod) {
           return;
@@ -4441,7 +4584,7 @@ export const useCashFlowStore = create(
         if (!currentEquityValue || currentEquityValue <= 0) return;
         const curState = get();
         const payDay = Number(curState.payrollAccount?.payDay || DEFAULT_PAYROLL_ACCOUNT.payDay || 25);
-        const currentCalPeriod = getCurrentPeriod(payDay);
+        const currentCalPeriod = getCurrentPeriod(payDay, curState.payrollAccount?.periodStartDates);
         // Never overwrite historical snapshots when the user is inspecting a closed past period (e.g. 2026-11)
         if (curState.activePeriod && curState.activePeriod < currentCalPeriod) {
           return;
