@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { formatCashFlowMoney } from "../../utils/cashFlowFormatters";
+import { formatPeriodName, getNextPeriod } from "../../utils/periodUtils";
 import { useTheme } from "../../context/ThemeContext";
 import { toastConfirm } from "../../utils/toastAlerts";
 import "./CashFlow.css";
@@ -75,8 +76,14 @@ export default function CreditCardsSection({
       card.usedLimit !== undefined && card.usedLimit !== null
         ? Number(card.usedLimit)
         : purchasesUsedLimit;
-    const hasMultiInstallments = cardPurchases.some((p) => Number(p.installmentsCount) > 1);
-    const effectiveMonthlyBill = hasMultiInstallments && monthlyBill > 0 ? monthlyBill : usedLimit;
+    const hasMultiInstallments = cardPurchases.some((p) => {
+      const cnt = Number(p.installmentsCount) || 1;
+      if (cnt <= 1) return false;
+      const info = getInstallmentInfo(p, activePeriod);
+      return Boolean(info && info.isActive);
+    });
+    const rawMonthlyBill = hasMultiInstallments && monthlyBill > 0 ? monthlyBill : usedLimit;
+    const effectiveMonthlyBill = Math.min(usedLimit, Math.max(0, rawMonthlyBill));
     const availableLimit = Math.max(0, (Number(card.totalLimit) || 0) - usedLimit);
     const usagePct = card.totalLimit > 0 ? ((usedLimit / card.totalLimit) * 100).toFixed(0) : 0;
 
@@ -85,6 +92,7 @@ export default function CreditCardsSection({
       usedLimit,
       availableLimit,
       monthlyBill: effectiveMonthlyBill,
+      hasActiveMultiInstallments: hasMultiInstallments,
       usagePct,
       purchasesCount: cardPurchases.length,
     };
@@ -117,6 +125,77 @@ export default function CreditCardsSection({
   );
 
   const periodCardPayments = creditCardPayments.filter((p) => !p.period || p.period === activePeriod);
+
+  // ── Monthly Minimum Payment Projection Schedule (Month-by-Month Installments Calendar) ──
+  const installmentSchedule = useMemo(() => {
+    const multiPurchases = (creditPurchases || []).filter((p) => {
+      if (!p) return false;
+      const count = Number(p.installmentsCount) || 1;
+      if (count <= 1) return false;
+      const cardObj = creditCards.find((c) => c.id === p.cardId);
+      if (cardObj && Number(cardObj.usedLimit) <= 0) return false;
+      return true;
+    });
+
+    if (multiPurchases.length === 0 || !activePeriod) return [];
+
+    const rows = [];
+    let cursorPeriod = activePeriod;
+
+    for (let step = 0; step < 36; step += 1) {
+      const itemsDue = [];
+      let monthTotal = 0;
+      let totalRemainingAfterMonth = 0;
+
+      multiPurchases.forEach((p) => {
+        const count = Number(p.installmentsCount) || 1;
+        const tot = Number(p.totalAmount) || Number(p.amount) || 0;
+        const monthlyAmt = Number(p.monthlyInstallment) || Math.round(tot / count);
+        const normalizedP = {
+          ...p,
+          totalAmount: tot,
+          amount: tot,
+          installmentsCount: count,
+          monthlyInstallment: monthlyAmt,
+        };
+        const info = getInstallmentInfo(normalizedP, cursorPeriod);
+        if (info && info.isActive) {
+          const cardObj = creditCards.find((c) => c.id === p.cardId);
+          itemsDue.push({
+            id: p.id,
+            cardId: p.cardId,
+            cardName: cardObj?.name || "Tarjeta",
+            cardIcon: cardObj?.icon || "💳",
+            cardColor: cardObj?.color || "#38bdf8",
+            description: p.description || "Compra a cuotas",
+            installmentNumber: info.installmentNumber,
+            installmentsCount: count,
+            remainingInstallments: info.remainingInstallments,
+            monthlyAmount: monthlyAmt,
+            remainingBalance: Math.round(info.remainingBalance),
+            isZeroInterest: p.interestType !== "standard_interest",
+          });
+          monthTotal += monthlyAmt;
+          totalRemainingAfterMonth += Math.round(info.remainingBalance);
+        }
+      });
+
+      if (itemsDue.length > 0) {
+        rows.push({
+          period: cursorPeriod,
+          label: formatPeriodName(cursorPeriod),
+          isCurrent: cursorPeriod === activePeriod,
+          monthTotal,
+          totalRemainingAfterMonth,
+          items: itemsDue,
+        });
+      }
+
+      cursorPeriod = getNextPeriod(cursorPeriod);
+    }
+
+    return rows;
+  }, [creditPurchases, creditCards, activePeriod]);
 
   // ── Financial Health Rule: Max Credit Quota <= 50% of Net Salary ──
   const totalCreditLimit = creditCards.reduce((acc, c) => acc + (Number(c.totalLimit) || 0), 0);
@@ -371,13 +450,35 @@ export default function CreditCardsSection({
                   </div>
                 </div>
 
-                <div style={{ textAlign: "right", flexShrink: 0, minWidth: "120px" }}>
+                <div style={{ textAlign: "right", flexShrink: 0, minWidth: "130px" }}>
                   <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", display: "block" }}>
-                    {card.monthlyBill > 0 ? "Factura / Cuota Mes" : "Saldo por Pagar"}
+                    {card.hasActiveMultiInstallments && card.monthlyBill > 0 && card.monthlyBill < card.usedLimit
+                      ? "Pago Mínimo del Mes (MSI)"
+                      : card.monthlyBill > 0
+                        ? "Factura / Cuota Mes"
+                        : "Saldo por Pagar"}
                   </span>
-                  <strong style={{ fontFamily: "JetBrains Mono, monospace", fontSize: "1.15rem", color: (card.monthlyBill > 0 || card.usedLimit > 0) ? "#f43f5e" : "#10b981" }}>
+                  <strong
+                    style={{
+                      fontFamily: "JetBrains Mono, monospace",
+                      fontSize: "1.15rem",
+                      color:
+                        card.hasActiveMultiInstallments && card.monthlyBill > 0 && card.monthlyBill < card.usedLimit
+                          ? isLight
+                            ? "#0284c7"
+                            : "#38bdf8"
+                          : card.monthlyBill > 0 || card.usedLimit > 0
+                            ? "#f43f5e"
+                            : "#10b981",
+                    }}
+                  >
                     {formatMoney(card.monthlyBill > 0 ? card.monthlyBill : card.usedLimit, currency)}
                   </strong>
+                  {card.hasActiveMultiInstallments && card.monthlyBill > 0 && card.monthlyBill < card.usedLimit && (
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", display: "block", marginTop: 2 }}>
+                      Deuda total: {formatMoney(card.usedLimit, currency)}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -410,7 +511,29 @@ export default function CreditCardsSection({
               {/* Details Footer */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem", color: "var(--text-muted)", borderTop: "1px solid var(--border)", paddingTop: 10, flexWrap: "wrap", gap: 8 }}>
                 <span>Cupo Total: <strong>{formatMoney(card.totalLimit, currency)}</strong></span>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {card.hasActiveMultiInstallments && card.monthlyBill > 0 && card.monthlyBill < card.usedLimit && onOpenPaymentModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPaymentModal(card.id, card.monthlyBill)}
+                      style={{
+                        background: isLight ? "rgba(2, 132, 199, 0.12)" : "rgba(56, 189, 248, 0.14)",
+                        border: isLight ? "1px solid rgba(2, 132, 199, 0.35)" : "1px solid rgba(56, 189, 248, 0.4)",
+                        color: isLight ? "#0369a1" : "#38bdf8",
+                        borderRadius: "6px",
+                        padding: "3px 8px",
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                      title="Registrar únicamente el pago mínimo / cuota sin interés correspondiente a este mes"
+                    >
+                      📅 Pagar Cuota Mes ({formatMoney(card.monthlyBill, currency)})
+                    </button>
+                  )}
                   {card.usedLimit > 0 && onOpenPaymentModal && (
                     <button
                       type="button"
@@ -440,6 +563,129 @@ export default function CreditCardsSection({
           );
         })}
       </div>
+
+      {/* Monthly Minimum Payment Schedule (Month-by-Month Installment Plan) */}
+      {installmentSchedule.length > 0 && (
+        <div
+          style={{
+            marginTop: 20,
+            background: "var(--bg-surface)",
+            borderRadius: "18px",
+            border: isLight ? "1px solid rgba(2, 132, 199, 0.22)" : "1px solid rgba(56, 189, 248, 0.25)",
+            padding: "16px 18px",
+            boxShadow: "var(--shadow-card)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <h4 style={{ margin: 0, fontSize: "0.96rem", fontWeight: 700, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 8 }}>
+                <span>📅</span> Calendario de Pago Mínimo Mes a Mes (Cuotas MSI)
+              </h4>
+              <p style={{ margin: "3px 0 0 0", fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                Cuota mínima exacta que debes pagar cada mes para mantener 0% de interés y no generar mora.
+              </p>
+            </div>
+            <span
+              style={{
+                fontSize: "0.78rem",
+                fontWeight: 700,
+                padding: "4px 10px",
+                borderRadius: "10px",
+                background: isLight ? "rgba(2, 132, 199, 0.1)" : "rgba(56, 189, 248, 0.14)",
+                color: isLight ? "#0369a1" : "#38bdf8",
+              }}
+            >
+              {installmentSchedule.length} {installmentSchedule.length === 1 ? "mes restante" : "meses con cuotas"}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 245px), 1fr))",
+              gap: 12,
+            }}
+          >
+            {installmentSchedule.map((row) => (
+              <div
+                key={row.period}
+                style={{
+                  background: row.isCurrent
+                    ? isLight
+                      ? "linear-gradient(135deg, rgba(2, 132, 199, 0.08) 0%, #ffffff 100%)"
+                      : "linear-gradient(135deg, rgba(56, 189, 248, 0.14) 0%, rgba(15, 23, 42, 0.9) 100%)"
+                    : "var(--bg-card)",
+                  border: row.isCurrent
+                    ? isLight
+                      ? "1.5px solid rgba(2, 132, 199, 0.45)"
+                      : "1.5px solid rgba(56, 189, 248, 0.5)"
+                    : "1px solid var(--border)",
+                  borderRadius: "14px",
+                  padding: "12px 14px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--text-primary)" }}>
+                    {row.label}
+                  </span>
+                  {row.isCurrent && (
+                    <span
+                      style={{
+                        fontSize: "0.66rem",
+                        fontWeight: 700,
+                        padding: "2px 7px",
+                        borderRadius: "8px",
+                        background: isLight ? "#0284c7" : "#38bdf8",
+                        color: isLight ? "#ffffff" : "#082f49",
+                      }}
+                    >
+                      Mes actual
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", display: "block" }}>
+                    Pago mínimo del mes
+                  </span>
+                  <strong
+                    style={{
+                      fontFamily: "JetBrains Mono, monospace",
+                      fontSize: "1.08rem",
+                      fontWeight: 800,
+                      color: isLight ? "#0369a1" : "#38bdf8",
+                    }}
+                  >
+                    {formatMoney(row.monthTotal, currency)}
+                  </strong>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 5, borderTop: "1px solid var(--border)", paddingTop: 7 }}>
+                  {row.items.map((it) => (
+                    <div key={`${row.period}_${it.id}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${it.cardName} · ${it.description}`}>
+                        {it.cardIcon} <strong>{it.installmentNumber}/{it.installmentsCount}</strong> {it.description}
+                      </span>
+                      <span style={{ fontFamily: "JetBrains Mono, monospace", fontWeight: 700, color: "var(--text-primary)", flexShrink: 0 }}>
+                        {formatMoney(it.monthlyAmount, currency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ fontSize: "0.69rem", color: row.totalRemainingAfterMonth === 0 ? "#10b981" : "var(--text-muted)", fontWeight: row.totalRemainingAfterMonth === 0 ? 700 : 500 }}>
+                  {row.totalRemainingAfterMonth === 0
+                    ? "✅ Última cuota — compra saldada ($0)"
+                    : `Saldo diferido tras pagar: ${formatMoney(row.totalRemainingAfterMonth, currency)}`}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Active Installment Purchases in this Month */}
       <div style={{ marginTop: 20, background: "var(--bg-surface)", borderRadius: "18px", border: "1px solid var(--border)", padding: "16px 18px", boxShadow: "var(--shadow-card)" }}>

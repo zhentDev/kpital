@@ -1613,15 +1613,19 @@ export const useCashFlowStore = create(
           let updatedPurchases = state.creditPurchases || [];
           if (tx.paymentSource?.type === "credit_card" && tx.paymentSource.targetId) {
             const cleanId = (tx.id || "").replace("cf_", "");
+            const totalAmt = Number(tx.amount) || 0;
+            const installments = Math.max(1, Number(tx.paymentSource.installments) || 1);
             const purchaseObj = {
               id: `cp_${cleanId}`,
               cardId: tx.paymentSource.targetId,
               description: tx.description,
-              amount: Number(tx.amount) || 0,
-              totalAmount: Number(tx.amount) || 0,
-              installmentsCount: tx.paymentSource.installments || 1,
+              amount: totalAmt,
+              totalAmount: totalAmt,
+              installmentsCount: installments,
               startPeriod: tx.period || state.activePeriod,
-              monthlyInstallment: Number(tx.amount) || 0,
+              interestType: "zero_interest",
+              rateEA: 0,
+              monthlyInstallment: Math.round(totalAmt / installments),
               date: tx.date,
               createdAt: tx.createdAt || new Date().toISOString(),
             };
@@ -1690,17 +1694,26 @@ export const useCashFlowStore = create(
           let updatedPurchases = state.creditPurchases || [];
           if (updatedTx.type !== "credit" && updatedTx.paymentSource?.type === "credit_card") {
             const cardId = updatedTx.paymentSource.targetId || "cc_nu";
+            const totalAmt = Number(updatedTx.amount) || 0;
+            const installments = Math.max(1, Number(updatedTx.paymentSource?.installments) || 1);
+            const monthlyAmt = Math.round(totalAmt / installments);
             const exists = updatedPurchases.some((p) => p.id === `cp_${cleanId}` || p.id === updatedTx.id);
             if (exists) {
               updatedPurchases = updatedPurchases.map((p) => {
                 if (p.id === `cp_${cleanId}` || p.id === updatedTx.id) {
+                  const effectiveTotal = totalAmt || p.totalAmount || p.amount || 0;
+                  const effectiveInst = Number(updatedTx.paymentSource?.installments) || Number(p.installmentsCount) || 1;
                   return {
                     ...p,
                     cardId,
                     description: updatedTx.description,
-                    amount: Number(updatedTx.amount) || p.amount,
-                    totalAmount: Number(updatedTx.amount) || p.totalAmount || p.amount,
-                    monthlyInstallment: Number(updatedTx.amount) || p.monthlyInstallment,
+                    amount: effectiveTotal,
+                    totalAmount: effectiveTotal,
+                    installmentsCount: effectiveInst,
+                    startPeriod: updatedTx.period || p.startPeriod || state.activePeriod,
+                    interestType: p.interestType || "zero_interest",
+                    rateEA: p.interestType === "standard_interest" ? (p.rateEA ?? 24.5) : 0,
+                    monthlyInstallment: Math.round(effectiveTotal / effectiveInst),
                   };
                 }
                 return p;
@@ -1711,11 +1724,13 @@ export const useCashFlowStore = create(
                   id: `cp_${cleanId}`,
                   cardId,
                   description: updatedTx.description,
-                  amount: Number(updatedTx.amount),
-                  totalAmount: Number(updatedTx.amount),
-                  installmentsCount: 1,
+                  amount: totalAmt,
+                  totalAmount: totalAmt,
+                  installmentsCount: installments,
                   startPeriod: updatedTx.period || state.activePeriod,
-                  monthlyInstallment: Number(updatedTx.amount),
+                  interestType: "zero_interest",
+                  rateEA: 0,
+                  monthlyInstallment: monthlyAmt,
                   date: updatedTx.date,
                   createdAt: updatedTx.createdAt || new Date().toISOString(),
                 },
@@ -3755,7 +3770,7 @@ export const useCashFlowStore = create(
           return tx;
         });
 
-        // 2. Re-tag credit card payments from `fromPeriod` with date >= `cutoffDate` into `targetPeriod`
+        // 2. Re-tag credit card payments & purchases from `fromPeriod` with date >= `cutoffDate` into `targetPeriod`
         const updatedCardPayments = (state.creditCardPayments || []).map((p) => {
           const pPeriod = p.period || fromPeriod;
           const pDate = String(p.date || "").slice(0, 10);
@@ -3764,6 +3779,15 @@ export const useCashFlowStore = create(
             return { ...p, period: targetPeriod };
           }
           return p;
+        });
+
+        const updatedCreditPurchases = (state.creditPurchases || []).map((cp) => {
+          const cpPeriod = cp.startPeriod || fromPeriod;
+          const cpDate = String(cp.date || "").slice(0, 10);
+          if (cpPeriod === fromPeriod && cpDate && cpDate >= cutoffDate) {
+            return { ...cp, startPeriod: targetPeriod };
+          }
+          return cp;
         });
 
         // 3. Save current snapshot and prepare both `fromPeriod` and `targetPeriod` envelopes
@@ -3846,6 +3870,7 @@ export const useCashFlowStore = create(
           customRatios: updatedPeriodsData[targetPeriod].customRatios,
           allocationModel: updatedPeriodsData[targetPeriod].allocationModel,
           expensesLog: updatedExpenses,
+          creditPurchases: updatedCreditPurchases,
           creditCardPayments: updatedCardPayments,
           payrollAccount: updatedPayrollAccount,
           periodsData: updatedPeriodsData,
