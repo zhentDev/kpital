@@ -242,6 +242,7 @@ export async function directFetchCashFlow() {
       cutoffDay: Number(c.cutoff_day != null ? c.cutoff_day : (extra.cutoffDay || 15)),
       paymentDay: Number(c.due_day != null ? c.due_day : (extra.paymentDay || extra.dueDay || 2)),
       dueDay: Number(c.due_day != null ? c.due_day : (extra.dueDay || 2)),
+      updatedAt: c.updated_at || extra.updatedAt || null,
     };
   });
 
@@ -645,21 +646,50 @@ export async function directSaveCashFlow(payload = {}) {
 
   const promises = [];
 
-  // 1. Credit Cards
+  // 1. Credit Cards — timestamp-guarded upsert so stale browser tabs never overwrite newer Kpital Mobile updates
   if (Array.isArray(creditCards) && creditCards.length > 0) {
-    const cardRows = creditCards.map((c) => ({
-      id: c.id,
-      user_id: uid,
-      name: c.name || "",
-      brand: c.cardType || c.brand || "",
-      total_limit: Number(c.totalLimit) || 0,
-      used_limit: Number(c.usedLimit) || 0,
-      cutoff_day: Number(c.closingDay ?? c.cutoffDay ?? 15),
-      due_day: Number(c.paymentDay ?? c.dueDay ?? 2),
-      extra_json: c,
-      updated_at: new Date().toISOString(),
-    }));
-    promises.push(supabase.from("cf_credit_cards").upsert(cardRows));
+    let serverCardTimestamps = new Map();
+    try {
+      const { data: existingCards } = await supabase
+        .from("cf_credit_cards")
+        .select("id, updated_at")
+        .eq("user_id", uid);
+      (existingCards || []).forEach((row) => {
+        if (row?.id && row?.updated_at) {
+          const ts = new Date(row.updated_at).getTime();
+          if (!Number.isNaN(ts)) serverCardTimestamps.set(row.id, ts);
+        }
+      });
+    } catch {
+      // If lookup fails, proceed cautiously without clobbering
+    }
+
+    const cardsToUpsert = creditCards.filter((c) => {
+      if (!c || !c.id) return false;
+      const serverTs = serverCardTimestamps.get(c.id);
+      if (serverTs === undefined) return true; // brand-new card
+      const clientTs = c.updatedAt ? new Date(c.updatedAt).getTime() : 0;
+      return !Number.isNaN(clientTs) && clientTs > serverTs;
+    });
+
+    if (cardsToUpsert.length > 0) {
+      const cardRows = cardsToUpsert.map((c) => {
+        const tsIso = c.updatedAt || new Date().toISOString();
+        return {
+          id: c.id,
+          user_id: uid,
+          name: c.name || "",
+          brand: c.cardType || c.brand || "",
+          total_limit: Number(c.totalLimit) || 0,
+          used_limit: Number(c.usedLimit) || 0,
+          cutoff_day: Number(c.closingDay ?? c.cutoffDay ?? 15),
+          due_day: Number(c.paymentDay ?? c.dueDay ?? 2),
+          extra_json: { ...c, updatedAt: tsIso },
+          updated_at: tsIso,
+        };
+      });
+      promises.push(supabase.from("cf_credit_cards").upsert(cardRows));
+    }
   }
 
   // 2. Debts (delete + upsert)

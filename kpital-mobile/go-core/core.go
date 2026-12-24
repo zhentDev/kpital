@@ -948,8 +948,13 @@ func applyMobileCreditCardPaymentInSupabase(cardId, movementId, period, dateStr,
 	nowIso := time.Now().UTC().Format(time.RFC3339)
 	newUsed := math.Max(0, math.Round((currentUsed-amount)*100)/100)
 	newOffset := math.Round((prevOffset-amount)*100) / 100
+	if newUsed > 0 && newUsed < 1 {
+		newOffset = math.Round((newOffset-newUsed)*100) / 100
+		newUsed = 0
+	}
 	extraCard["usedLimit"] = newUsed
 	extraCard["calibrationOffset"] = newOffset
+	extraCard["updatedAt"] = nowIso
 
 	payId := "pay_" + strings.TrimPrefix(movementId, "cf_")
 	noteText := strings.TrimSpace(rawText)

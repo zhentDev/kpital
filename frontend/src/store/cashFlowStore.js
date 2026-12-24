@@ -1485,7 +1485,8 @@ export const useCashFlowStore = create(
 
       // ── Credit Cards CRUD ────────────────────────────
       addCreditCard: (card) => {
-        set((state) => ({ creditCards: [...state.creditCards, card] }));
+        const stampedCard = { ...card, updatedAt: new Date().toISOString() };
+        set((state) => ({ creditCards: [...state.creditCards, stampedCard] }));
         const nextCards = get().creditCards;
         directSaveCashFlow({ creditCards: nextCards }).catch((err) =>
           console.warn("[addCreditCard] direct save error:", err)
@@ -1495,10 +1496,11 @@ export const useCashFlowStore = create(
       },
 
       updateCreditCard: (id, updates) => {
+        const nowIso = new Date().toISOString();
         set((state) => ({
           creditCards: state.creditCards.map((c) => {
             if (c.id !== id) return c;
-            const nextCard = { ...c, ...updates };
+            const nextCard = { ...c, ...updates, updatedAt: nowIso };
             if (updates.usedLimit !== undefined && updates.usedLimit !== null) {
               const cardPurchasesTotal = (state.creditPurchases || [])
                 .filter((p) => p && p.cardId === id)
@@ -1539,10 +1541,13 @@ export const useCashFlowStore = create(
             monthlyInstallment: Number(purchase.monthlyInstallment) || tot,
           };
           const nextPurchases = [normalizedP, ...(state.creditPurchases || [])];
-          const nextCards = (state.creditCards || []).map((c) => ({
-            ...c,
-            usedLimit: computeCardUsedLimit(c, nextPurchases),
-          }));
+          const nowIso = new Date().toISOString();
+          const nextCards = (state.creditCards || []).map((c) => {
+            const nextUsed = computeCardUsedLimit(c, nextPurchases);
+            return c.id === normalizedP.cardId || nextUsed !== c.usedLimit
+              ? { ...c, usedLimit: nextUsed, updatedAt: nowIso }
+              : c;
+          });
           return { creditPurchases: nextPurchases, creditCards: nextCards };
         });
         get().syncStateWithBackend();
@@ -1559,10 +1564,11 @@ export const useCashFlowStore = create(
             }
             return p;
           });
-          const nextCards = (state.creditCards || []).map((c) => ({
-            ...c,
-            usedLimit: computeCardUsedLimit(c, nextPurchases),
-          }));
+          const nowIso = new Date().toISOString();
+          const nextCards = (state.creditCards || []).map((c) => {
+            const nextUsed = computeCardUsedLimit(c, nextPurchases);
+            return nextUsed !== c.usedLimit ? { ...c, usedLimit: nextUsed, updatedAt: nowIso } : c;
+          });
           return { creditPurchases: nextPurchases, creditCards: nextCards };
         });
         get().syncStateWithBackend();
@@ -1583,10 +1589,11 @@ export const useCashFlowStore = create(
           const nextPurchases = (state.creditPurchases || []).filter(
             (p) => p.id !== id && p.id !== cleanTxId && p.id !== cpId
           );
-          const updatedCards = (state.creditCards || []).map((c) => ({
-            ...c,
-            usedLimit: computeCardUsedLimit(c, nextPurchases),
-          }));
+          const nowIso = new Date().toISOString();
+          const updatedCards = (state.creditCards || []).map((c) => {
+            const nextUsed = computeCardUsedLimit(c, nextPurchases);
+            return nextUsed !== c.usedLimit ? { ...c, usedLimit: nextUsed, updatedAt: nowIso } : c;
+          });
           return {
             creditPurchases: nextPurchases,
             deletedCreditPurchaseIds: nextDeletedPurchases,
@@ -1619,10 +1626,13 @@ export const useCashFlowStore = create(
               createdAt: tx.createdAt || new Date().toISOString(),
             };
             updatedPurchases = [purchaseObj, ...updatedPurchases];
-            updatedCards = (state.creditCards || []).map((c) => ({
-              ...c,
-              usedLimit: computeCardUsedLimit(c, updatedPurchases),
-            }));
+            const nowIso = new Date().toISOString();
+            updatedCards = (state.creditCards || []).map((c) => {
+              const nextUsed = computeCardUsedLimit(c, updatedPurchases);
+              return c.id === purchaseObj.cardId || nextUsed !== c.usedLimit
+                ? { ...c, usedLimit: nextUsed, updatedAt: nowIso }
+                : c;
+            });
           }
 
           return {
@@ -1718,10 +1728,12 @@ export const useCashFlowStore = create(
           }
 
           // Dynamically sync creditCards usedLimit with calibration offset
-          updatedCards = updatedCards.map((c) => ({
-            ...c,
-            usedLimit: computeCardUsedLimit(c, updatedPurchases),
-          }));
+          const nowIso = new Date().toISOString();
+          updatedCards = updatedCards.map((c) => {
+            const nextUsed = computeCardUsedLimit(c, updatedPurchases);
+            const origCard = (state.creditCards || []).find((oc) => oc.id === c.id);
+            return nextUsed !== origCard?.usedLimit ? { ...c, usedLimit: nextUsed, updatedAt: nowIso } : c;
+          });
 
           const updatedLog = (state.expensesLog || []).map((tx) =>
             tx.id === updatedTx.id ? { ...tx, ...updatedTx } : tx
@@ -1771,10 +1783,11 @@ export const useCashFlowStore = create(
           );
 
           // Dynamically sync creditCards usedLimit with calibration offset
-          updatedCards = (state.creditCards || []).map((c) => ({
-            ...c,
-            usedLimit: computeCardUsedLimit(c, updatedPurchases),
-          }));
+          const nowIso = new Date().toISOString();
+          updatedCards = (state.creditCards || []).map((c) => {
+            const nextUsed = computeCardUsedLimit(c, updatedPurchases);
+            return nextUsed !== c.usedLimit ? { ...c, usedLimit: nextUsed, updatedAt: nowIso } : c;
+          });
 
           // Also remove matching deduction from parent card payment if this was a split deduction
           let updatedPayments = state.creditCardPayments || [];
@@ -1876,14 +1889,22 @@ export const useCashFlowStore = create(
         }
 
         // 1. Liberate Credit Card quota
+        const nowIso = new Date().toISOString();
         const updatedCards = (state.creditCards || []).map((c) => {
           if (c.id === targetCardId) {
             const currentUsed = Number(c.usedLimit) || 0;
             const prevOffset = getCardCalibrationOffset(c);
+            let nextUsed = Math.max(0, Number((currentUsed - amount).toFixed(2)));
+            let nextOffset = Number((prevOffset - amount).toFixed(2));
+            if (nextUsed > 0 && nextUsed < 1) {
+              nextOffset = Number((nextOffset - nextUsed).toFixed(2));
+              nextUsed = 0;
+            }
             return {
               ...c,
-              usedLimit: Math.max(0, Number((currentUsed - amount).toFixed(2))),
-              calibrationOffset: Number((prevOffset - amount).toFixed(2)),
+              usedLimit: nextUsed,
+              calibrationOffset: nextOffset,
+              updatedAt: nowIso,
             };
           }
           return c;
@@ -1940,13 +1961,21 @@ export const useCashFlowStore = create(
         // Only liberate quota if it was not already converted/registered as a card payment
         if (card && expense) {
           const currentUsed = Number(card.usedLimit) || 0;
+          const nowIso = new Date().toISOString();
           updatedCards = updatedCards.map((c) => {
             if (c.id === effectiveCardId) {
               const prevOffset = getCardCalibrationOffset(c);
+              let nextUsed = Math.max(0, Number((currentUsed - totalAmount).toFixed(2)));
+              let nextOffset = Number((prevOffset - totalAmount).toFixed(2));
+              if (nextUsed > 0 && nextUsed < 1) {
+                nextOffset = Number((nextOffset - nextUsed).toFixed(2));
+                nextUsed = 0;
+              }
               return {
                 ...c,
-                usedLimit: Math.max(0, Number((currentUsed - totalAmount).toFixed(2))),
-                calibrationOffset: Number((prevOffset - totalAmount).toFixed(2)),
+                usedLimit: nextUsed,
+                calibrationOffset: nextOffset,
+                updatedAt: nowIso,
               };
             }
             return c;
@@ -3512,14 +3541,22 @@ export const useCashFlowStore = create(
             breakdownMap[payment.cardId] = Number(payment.amount) || 0;
           }
 
+          const nowIso = new Date().toISOString();
           const updatedCards = state.creditCards.map((c) => {
             if (breakdownMap[c.id] !== undefined) {
               const currentUsed = Number(c.usedLimit) || 0;
               const prevOffset = getCardCalibrationOffset(c);
+              let nextUsed = Math.max(0, Number((currentUsed - breakdownMap[c.id]).toFixed(2)));
+              let nextOffset = Number((prevOffset - breakdownMap[c.id]).toFixed(2));
+              if (nextUsed > 0 && nextUsed < 1) {
+                nextOffset = Number((nextOffset - nextUsed).toFixed(2));
+                nextUsed = 0;
+              }
               return {
                 ...c,
-                usedLimit: Math.max(0, Number((currentUsed - breakdownMap[c.id]).toFixed(2))),
-                calibrationOffset: Number((prevOffset - breakdownMap[c.id]).toFixed(2)),
+                usedLimit: nextUsed,
+                calibrationOffset: nextOffset,
+                updatedAt: nowIso,
               };
             }
             return c;
@@ -3584,6 +3621,7 @@ export const useCashFlowStore = create(
               breakdownMap[paymentToDelete.cardId] = Number(paymentToDelete.amount) || 0;
             }
 
+            const nowIso = new Date().toISOString();
             updatedCards = state.creditCards.map((c) => {
               if (breakdownMap[c.id] !== undefined) {
                 const prevOffset = getCardCalibrationOffset(c);
@@ -3591,6 +3629,7 @@ export const useCashFlowStore = create(
                   ...c,
                   usedLimit: Number(((Number(c.usedLimit) || 0) + breakdownMap[c.id]).toFixed(2)),
                   calibrationOffset: Number((prevOffset + breakdownMap[c.id]).toFixed(2)),
+                  updatedAt: nowIso,
                 };
               }
               return c;
