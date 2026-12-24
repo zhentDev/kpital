@@ -1,5 +1,6 @@
 package homes.zhent.kpital
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -112,6 +114,15 @@ class KpitalNotificationListener : NotificationListenerService() {
                 sb.append(recentDiagLogs.joinToString("\n"))
             }
             return sb.toString()
+        }
+
+        fun cancelMovementNotification(context: Context, movementId: String?) {
+            if (movementId.isNullOrBlank()) return
+            try {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(movementId.hashCode())
+            } catch (_: Exception) {
+            }
         }
 
         fun setOnConnectionChangeListener(listener: ((Boolean) -> Unit)?) {
@@ -565,6 +576,10 @@ class KpitalNotificationListener : NotificationListenerService() {
         // Ignorar nuestras propias notificaciones para evitar bucles
         if (packageName == applicationContext.packageName) return
 
+        // Ignorar notificaciones resumen de grupo de Android (evita disparar 2 veces por la misma notificación agrupada)
+        val notifFlags = sbn.notification?.flags ?: 0
+        if ((notifFlags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
         // 1. FILTRADO ESTRICTO DE ORIGEN:
         val isFromBankApp = BANK_PACKAGES.any { packageName.contains(it, ignoreCase = true) } ||
                 packageName.contains("rappi", ignoreCase = true) ||
@@ -727,6 +742,16 @@ class KpitalNotificationListener : NotificationListenerService() {
             return
         }
 
+        // 3.4.5. Deduplicación estricta por huella persistente de notificación Android (sbn.key + postTime + texto)
+        // Evita que ACTIVE_SCAN al entrar a la app, onNotificationRemoved al deslizar, o actualizaciones del OS
+        // vuelvan a disparar una notificación ya capturada (incluso si el usuario limpió el historial local).
+        val notifFingerprint = "${sbn.key}|${postTime}|${fullCombinedText.lowercase().hashCode()}"
+        val isBrandNewNotif = MovementHistoryManager.markNotificationFingerprintSeen(applicationContext, notifFingerprint)
+        if (!isBrandNewNotif) {
+            Log.d(TAG, "[$eventType] Notificación ya procesada anteriormente ($notifFingerprint). Omitiendo para evitar duplicado.")
+            return
+        }
+
         // 3.5. Registrar y persistir de inmediato en el historial de la app Kpital con su hora exacta de llegada
         val captureTimeMs = if (postTime > 0) postTime else System.currentTimeMillis()
         val movement = CapturedMovement(
@@ -741,36 +766,31 @@ class KpitalNotificationListener : NotificationListenerService() {
         val movementId = MovementHistoryManager.addMovement(applicationContext, movement)
         Log.d(TAG, "Movimiento guardado en historial local: id=$movementId, $bank, $amount COP, timestamp=$captureTimeMs, status=${movement.status}")
 
-        // Si fue clasificado automáticamente como duplicado/descartado, no interrumpir con overlay
+        // Si fue clasificado automáticamente como duplicado/descartado, no interrumpir con overlay ni notificación
         if (movement.status == MovementHistoryManager.STATUS_DISCARDED) {
             Log.d(TAG, "Notificación clasificada como duplicada/descartada. No se muestra overlay.")
             return
         }
 
-        // 4. DISPARADOR PRINCIPAL: Overlay Flotante Directo (WindowManager)
+        // Si provino de escaneo pasivo al abrir la app (ACTIVE_SCAN) o al deslizar la notificación (REMOVED),
+        // se guarda silenciosamente en Pendientes sin volver a interrumpir con popups ni notificaciones repetidas.
+        if (eventType != "POSTED") {
+            Log.d(TAG, "[$eventType] Movimiento guardado silenciosamente en Pendientes sin popup intrusivo.")
+            return
+        }
+
+        // 4. Determinar si el teléfono está bloqueado o con pantalla apagada para evitar doble disparo
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isScreenLockedOrOff = (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+
         val canOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(this)
         } else {
             true
         }
 
-        if (canOverlay) {
-            Log.d(TAG, "Mostrando PocketOverlayManager para $bank ($amount COP)...")
-            PocketOverlayManager.show(
-                context = this,
-                bank = bank,
-                initialAmount = amount,
-                desc = description,
-                txType = txType,
-                rawText = "$title - $textToProcess",
-                movementId = movementId,
-                timestampMs = captureTimeMs
-            )
-        } else {
-            Log.w(TAG, "No tiene permiso canDrawOverlays para mostrar la burbuja flotante")
-        }
-
-        // 5. Respaldo adicional: Heads-up Notification con FullScreenIntent
+        // Intent único y determinista por movementId para la notificación en la barra
         val targetIntent = Intent(this, PocketSelectorActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -779,15 +799,15 @@ class KpitalNotificationListener : NotificationListenerService() {
             putExtra(PocketSelectorActivity.EXTRA_AMOUNT, amount)
             putExtra(PocketSelectorActivity.EXTRA_DESC, description)
             putExtra(PocketSelectorActivity.EXTRA_TX_TYPE, txType)
-            putExtra(PocketSelectorActivity.EXTRA_RAW_TEXT, "$title - $textToProcess")
+            putExtra(PocketSelectorActivity.EXTRA_RAW_TEXT, fullCombinedText)
             putExtra(PocketSelectorActivity.EXTRA_MOVEMENT_ID, movementId)
             putExtra(PocketSelectorActivity.EXTRA_TIMESTAMP, captureTimeMs)
         }
 
-        val requestCode = System.currentTimeMillis().toInt()
+        val notifId = movementId.hashCode()
         val pendingIntent = PendingIntent.getActivity(
             this,
-            requestCode,
+            notifId,
             targetIntent,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -797,19 +817,48 @@ class KpitalNotificationListener : NotificationListenerService() {
         )
 
         val amountStr = if (amount > 0) String.format("$%,.0f COP", amount) else "Monto por definir"
-        val notifBuilder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("⚡ Registrar en Kpital: $bank")
-            .setContentText("$amountStr - $description")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .setFullScreenIntent(pendingIntent, true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notificationId = (System.currentTimeMillis() % 10000).toInt()
-        notificationManager.notify(notificationId, notifBuilder.build())
+
+        if (!isScreenLockedOrOff && canOverlay) {
+            // Pantalla desbloqueada: mostrar ÚNICAMENTE el overlay flotante inmediato + acceso silencioso de respaldo en barra
+            Log.d(TAG, "Pantalla desbloqueada: mostrando PocketOverlayManager para $bank ($amount COP)...")
+            PocketOverlayManager.show(
+                context = this,
+                bank = bank,
+                initialAmount = amount,
+                desc = description,
+                txType = txType,
+                rawText = fullCombinedText,
+                movementId = movementId,
+                timestampMs = captureTimeMs
+            )
+
+            val quietNotif = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("⚡ Registrar en Kpital: $bank")
+                .setContentText("$amountStr - $description")
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            notificationManager.notify(notifId, quietNotif)
+        } else {
+            // Pantalla bloqueada o sin permiso overlay: mostrar UNA SOLA notificación limpia (sin doble overlay/FullScreenIntent)
+            Log.d(TAG, "Pantalla bloqueada o sin overlay: emitiendo notificación única ($notifId) para $bank ($amount COP)")
+            val lockNotif = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("⚡ Registrar en Kpital: $bank")
+                .setContentText("$amountStr - $description")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            notificationManager.notify(notifId, lockNotif)
+        }
     }
 }

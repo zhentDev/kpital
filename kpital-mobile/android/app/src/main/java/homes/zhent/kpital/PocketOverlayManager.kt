@@ -30,6 +30,7 @@ object PocketOverlayManager {
 
     private const val TAG = "PocketOverlay"
     private var currentOverlayView: View? = null
+    private var currentMovementId: String? = null
     private var windowManager: WindowManager? = null
 
     fun show(
@@ -47,7 +48,12 @@ object PocketOverlayManager {
 
         mainHandler.post {
             try {
+                if (currentOverlayView != null && movementId != null && currentMovementId == movementId) {
+                    Log.d(TAG, "Overlay ya visible para movementId=$movementId, omitiendo duplicado.")
+                    return@post
+                }
                 dismiss() // Cerrar anterior si hubiera
+                currentMovementId = movementId
 
                 windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
@@ -1040,6 +1046,7 @@ object PocketOverlayManager {
             Log.w(TAG, "Error removiendo overlay: ${e.message}")
         } finally {
             currentOverlayView = null
+            currentMovementId = null
         }
     }
 }

@@ -73,7 +73,9 @@ object MovementHistoryManager {
     private const val TAG = "MovementHistory"
     private const val PREFS_NAME = "kpital_captured_movements_prefs"
     private const val KEY_MOVEMENTS = "captured_movements_json"
+    private const val KEY_SEEN_NOTIF_KEYS = "seen_notification_fingerprints_json"
     private const val MAX_HISTORY_ITEMS = 150
+    private const val MAX_SEEN_KEYS = 250
 
     const val STATUS_PENDING = "PENDING"
     const val STATUS_COMPLETED = "COMPLETED"
@@ -151,6 +153,64 @@ object MovementHistoryManager {
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Marca una huella de notificación de Android (sbn.key + postTime) como ya procesada de forma persistente.
+     * Retorna true si es NUEVA (no vista antes) y false si ya fue procesada previamente
+     * (incluso si el usuario eliminó o limpió el historial local).
+     */
+    fun markNotificationFingerprintSeen(context: Context, fingerprint: String): Boolean {
+        if (fingerprint.isBlank()) return true
+        return lock.withLock {
+            val prefs = getPrefs(context)
+            val raw = prefs.getString(KEY_SEEN_NOTIF_KEYS, "[]") ?: "[]"
+            val seenList = mutableListOf<String>()
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "")
+                    if (item.isNotBlank()) seenList.add(item)
+                }
+            } catch (_: Exception) {
+            }
+            if (seenList.contains(fingerprint)) {
+                return@withLock false
+            }
+            seenList.add(0, fingerprint)
+            val trimmed = if (seenList.size > MAX_SEEN_KEYS) seenList.take(MAX_SEEN_KEYS) else seenList
+            val outArr = JSONArray()
+            trimmed.forEach { outArr.put(it) }
+            prefs.edit().putString(KEY_SEEN_NOTIF_KEYS, outArr.toString()).apply()
+            true
+        }
+    }
+
+    /**
+     * Crea una copia fresca en estado PENDING a partir de un movimiento existente del historial
+     * (registrado o descartado) para volver a registrarlo en Kpital sin pasar por el filtro anti-duplicados.
+     */
+    fun duplicateForReregistration(context: Context, original: CapturedMovement): CapturedMovement {
+        return lock.withLock {
+            val list = loadMovementsInternal(context).toMutableList()
+            val copy = CapturedMovement(
+                id = UUID.randomUUID().toString(),
+                bank = original.bank,
+                amount = sanitizeStoredAmount(original.amount),
+                description = original.description,
+                txType = original.txType,
+                rawText = original.rawText,
+                timestamp = System.currentTimeMillis(),
+                status = STATUS_PENDING,
+                pocketName = null,
+                completedAt = null
+            )
+            list.add(0, copy)
+            val toSave = if (list.size > MAX_HISTORY_ITEMS) list.take(MAX_HISTORY_ITEMS) else list
+            saveMovementsInternal(context, toSave)
+            notifyChanged()
+            copy
+        }
     }
 
     /**
@@ -242,6 +302,7 @@ object MovementHistoryManager {
                 list[index] = updated
                 saveMovementsInternal(context, list)
                 Log.d(TAG, "Movimiento $id actualizado a $newStatus (Cajita: $pocketName, Monto: $effectiveAmount)")
+                KpitalNotificationListener.cancelMovementNotification(context, id)
                 notifyChanged()
             }
         }
@@ -256,6 +317,7 @@ object MovementHistoryManager {
             val removed = list.removeAll { it.id == id }
             if (removed) {
                 saveMovementsInternal(context, list)
+                KpitalNotificationListener.cancelMovementNotification(context, id)
                 notifyChanged()
             }
         }
@@ -278,11 +340,48 @@ object MovementHistoryManager {
     /**
      * Elimina permanentemente todos los movimientos que están en la pestaña Descartadas.
      */
-    fun clearDiscardedMovements(context: Context) {
-        lock.withLock {
-            val list = loadMovementsInternal(context).filter { it.status != STATUS_DISCARDED }
-            saveMovementsInternal(context, list)
+    fun clearDiscardedMovements(context: Context): Int {
+        return lock.withLock {
+            val current = loadMovementsInternal(context)
+            val toRemove = current.filter { it.status == STATUS_DISCARDED }
+            toRemove.forEach { KpitalNotificationListener.cancelMovementNotification(context, it.id) }
+            val remaining = current.filter { it.status != STATUS_DISCARDED }
+            saveMovementsInternal(context, remaining)
             notifyChanged()
+            toRemove.size
+        }
+    }
+
+    /**
+     * Elimina permanentemente todos los movimientos pendientes / aplazados.
+     */
+    fun clearPendingMovements(context: Context): Int {
+        return lock.withLock {
+            val current = loadMovementsInternal(context)
+            val toRemove = current.filter { it.status == STATUS_PENDING }
+            toRemove.forEach { KpitalNotificationListener.cancelMovementNotification(context, it.id) }
+            val remaining = current.filter { it.status != STATUS_PENDING }
+            saveMovementsInternal(context, remaining)
+            notifyChanged()
+            toRemove.size
+        }
+    }
+
+    /**
+     * Elimina de golpe todos los movimientos pendientes/aplazados y descartados,
+     * conservando intactos los ya registrados.
+     */
+    fun clearPendingAndDiscarded(context: Context): Pair<Int, Int> {
+        return lock.withLock {
+            val current = loadMovementsInternal(context)
+            val pendingToRemove = current.filter { it.status == STATUS_PENDING }
+            val discardedToRemove = current.filter { it.status == STATUS_DISCARDED }
+            pendingToRemove.forEach { KpitalNotificationListener.cancelMovementNotification(context, it.id) }
+            discardedToRemove.forEach { KpitalNotificationListener.cancelMovementNotification(context, it.id) }
+            val remaining = current.filter { it.status != STATUS_PENDING && it.status != STATUS_DISCARDED }
+            saveMovementsInternal(context, remaining)
+            notifyChanged()
+            Pair(pendingToRemove.size, discardedToRemove.size)
         }
     }
 
@@ -290,11 +389,14 @@ object MovementHistoryManager {
      * Elimina únicamente los movimientos que ya fueron completados,
      * conservando los pendientes para que no se pierdan.
      */
-    fun clearCompletedMovements(context: Context) {
-        lock.withLock {
-            val list = loadMovementsInternal(context).filter { it.status != STATUS_COMPLETED }
-            saveMovementsInternal(context, list)
+    fun clearCompletedMovements(context: Context): Int {
+        return lock.withLock {
+            val current = loadMovementsInternal(context)
+            val toRemove = current.filter { it.status == STATUS_COMPLETED }
+            val remaining = current.filter { it.status != STATUS_COMPLETED }
+            saveMovementsInternal(context, remaining)
             notifyChanged()
+            toRemove.size
         }
     }
 
