@@ -337,7 +337,7 @@ func bankCanonicalKey(raw string) string {
 		return "rappipay"
 	case strings.Contains(s, "finandina"):
 		return "finandina"
-	case strings.Contains(s, "nubank"), strings.Contains(s, "nu colombia"), s == "nu", strings.HasPrefix(s, "nu "), strings.Contains(s, "_nu"):
+	case strings.Contains(s, "nubank"), strings.Contains(s, "nu colombia"), strings.Contains(s, "tarjeta nu"), s == "nu", strings.HasPrefix(s, "nu "), strings.Contains(s, "_nu"):
 		return "nu"
 	case strings.Contains(s, "plenti"):
 		return "plenti"
@@ -795,6 +795,32 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 			},
 		}
 		_, _ = supabaseDo("POST", "/cf_credit_purchases", cpPayload, "return=minimal")
+
+		// Immediately reflect the purchase in cf_credit_cards.used_limit so mobile & web stay 100% synced
+		if cardBytes, errCard := supabaseDo("GET", fmt.Sprintf("/cf_credit_cards?id=eq.%s&user_id=eq.%s", url.QueryEscape(cardId), DefaultOwnerId), nil, ""); errCard == nil {
+			var cardRows []struct {
+				ID        string                 `json:"id"`
+				UsedLimit float64                `json:"used_limit"`
+				ExtraJSON map[string]interface{} `json:"extra_json"`
+			}
+			if json.Unmarshal(cardBytes, &cardRows) == nil && len(cardRows) > 0 {
+				c := cardRows[0]
+				nowIso := time.Now().UTC().Format(time.RFC3339)
+				newUsed := math.Round((c.UsedLimit+amount)*100) / 100
+				extraCard := make(map[string]interface{})
+				for k, v := range c.ExtraJSON {
+					extraCard[k] = v
+				}
+				extraCard["usedLimit"] = newUsed
+				extraCard["updatedAt"] = nowIso
+				patchCard := map[string]interface{}{
+					"used_limit": newUsed,
+					"extra_json": extraCard,
+					"updated_at": nowIso,
+				}
+				_, _ = supabaseDo("PATCH", fmt.Sprintf("/cf_credit_cards?id=eq.%s&user_id=eq.%s", url.QueryEscape(cardId), DefaultOwnerId), patchCard, "return=minimal")
+			}
+		}
 	}
 
 	if matchedAcc != nil {
@@ -1268,9 +1294,116 @@ func formatCopDots(val float64) string {
 	return "$" + sign + strings.Join(parts, ".")
 }
 
-// FetchMobilePockets calls /api/webhooks/mobile-pockets to retrieve available pockets for a bank.
-// Includes a direct Supabase fallback if Render is sleeping or unreachable.
+// FetchMobilePockets retrieves live accounts, pockets, and credit cards directly from Supabase first
+// (fast, always up-to-date balances & credit limits), falling back to Render backend if needed.
 func FetchMobilePockets(bank, txType string) string {
+	entBytes, errEnt := supabaseDo("GET", fmt.Sprintf("/fi_entities?user_id=eq.%s&select=id,name", DefaultOwnerId), nil, "")
+	accBytes, errAcc := supabaseDo("GET", fmt.Sprintf("/fi_accounts?user_id=eq.%s&select=id,entity_id,name,balance,currency,extra_json", DefaultOwnerId), nil, "")
+	cardBytes, errCard := supabaseDo("GET", fmt.Sprintf("/cf_credit_cards?user_id=eq.%s&select=id,name,used_limit,total_limit,extra_json", DefaultOwnerId), nil, "")
+
+	if errEnt == nil && errAcc == nil {
+		var entities []fiEntity
+		var accounts []fiAccount
+		_ = json.Unmarshal(entBytes, &entities)
+		_ = json.Unmarshal(accBytes, &accounts)
+
+		type cfCardRow struct {
+			ID         string                 `json:"id"`
+			Name       string                 `json:"name"`
+			UsedLimit  float64                `json:"used_limit"`
+			TotalLimit float64                `json:"total_limit"`
+			ExtraJSON  map[string]interface{} `json:"extra_json"`
+		}
+		var cards []cfCardRow
+		if errCard == nil {
+			_ = json.Unmarshal(cardBytes, &cards)
+		}
+
+		bankLower := strings.ToLower(strings.TrimSpace(bank))
+		isAllBanks := bankLower == "" ||
+			bankLower == "all" ||
+			bankLower == "todas" ||
+			bankLower == "todos" ||
+			strings.Contains(bankLower, "google wallet") ||
+			strings.Contains(bankLower, "billetera") ||
+			strings.Contains(bankLower, "google pay") ||
+			bankLower == "gpay"
+
+		bankKey := bankCanonicalKey(bank)
+		targetEntIDs := make(map[string]bool)
+		for _, e := range entities {
+			if isAllBanks || bankCanonicalKey(e.Name) == bankKey || bankCanonicalKey(e.ID) == bankKey {
+				targetEntIDs[e.ID] = true
+			}
+		}
+
+		primaryPockets := []string{}
+		primaryNames := []string{}
+		cardPockets := []string{}
+		cardNames := []string{}
+		otherPockets := []string{}
+		otherNames := []string{}
+		seenCardNames := make(map[string]bool)
+
+		// 1. Credit Cards matching this bank (or all cards for Google Wallet / global)
+		for _, c := range cards {
+			cName := strings.TrimSpace(c.Name)
+			if cName == "" {
+				cName = c.ID
+			}
+			cKeyName := bankCanonicalKey(cName)
+			cKeyID := bankCanonicalKey(c.ID)
+			matchesCard := isAllBanks ||
+				(bankKey != "" && (cKeyName == bankKey || cKeyID == bankKey)) ||
+				(bankLower != "" && strings.Contains(strings.ToLower(cName), bankLower))
+			if matchesCard {
+				availLim := math.Max(0, c.TotalLimit-c.UsedLimit)
+				cardPockets = append(cardPockets, fmt.Sprintf("💳 %s (Cupo libre: %s)", cName, formatCopDots(availLim)))
+				cardNames = append(cardNames, cName)
+				seenCardNames[strings.ToLower(cName)] = true
+			}
+		}
+
+		// 2. Accounts & Savings Pockets matching this bank (skipping duplicate card names)
+		for _, a := range accounts {
+			if !(isAllBanks || targetEntIDs[a.EntityID] || (bankKey != "" && bankCanonicalKey(a.EntityID) == bankKey)) {
+				continue
+			}
+			if seenCardNames[strings.ToLower(strings.TrimSpace(a.Name))] {
+				continue
+			}
+			if isPrimaryFiAccount(a) {
+				primaryPockets = append(primaryPockets, fmt.Sprintf("⭐ %s (%s)", a.Name, formatCopDots(a.Balance)))
+				primaryNames = append(primaryNames, a.Name)
+			} else {
+				otherPockets = append(otherPockets, fmt.Sprintf("📦 %s (%s)", a.Name, formatCopDots(a.Balance)))
+				otherNames = append(otherNames, a.Name)
+			}
+		}
+
+		pockets := []string{}
+		pocketNames := []string{}
+		pockets = append(pockets, primaryPockets...)
+		pocketNames = append(pocketNames, primaryNames...)
+		pockets = append(pockets, cardPockets...)
+		pocketNames = append(pocketNames, cardNames...)
+		pockets = append(pockets, otherPockets...)
+		pocketNames = append(pocketNames, otherNames...)
+
+		if len(pockets) > 0 {
+			pockets = append(pockets, "❌ Ignorar / Cancelar")
+			pocketNames = append(pocketNames, "Ignorar / Cancelar")
+			out := map[string]interface{}{
+				"success":      true,
+				"pockets":      pockets,
+				"pocket_names": pocketNames,
+			}
+			b, _ := json.Marshal(out)
+			return string(b)
+		}
+	}
+
+	// Fallback to Render backend if Supabase failed or returned empty
 	cfgLock.RLock()
 	currentCfg := appConfig
 	cfgLock.RUnlock()
@@ -1296,48 +1429,6 @@ func FetchMobilePockets(bank, txType string) string {
 			defer resp.Body.Close()
 			bodyBytes, _ := io.ReadAll(resp.Body)
 			return string(bodyBytes)
-		}
-	}
-
-	// Direct Supabase Fallback for pockets
-	entBytes, errEnt := supabaseDo("GET", fmt.Sprintf("/fi_entities?user_id=eq.%s&select=id,name", DefaultOwnerId), nil, "")
-	accBytes, errAcc := supabaseDo("GET", fmt.Sprintf("/fi_accounts?user_id=eq.%s&select=id,entity_id,name,balance,currency,extra_json", DefaultOwnerId), nil, "")
-	if errEnt == nil && errAcc == nil {
-		var entities []fiEntity
-		var accounts []fiAccount
-		_ = json.Unmarshal(entBytes, &entities)
-		_ = json.Unmarshal(accBytes, &accounts)
-
-		bankKey := bankCanonicalKey(bank)
-		targetEntIDs := make(map[string]bool)
-		for _, e := range entities {
-			if bankCanonicalKey(e.Name) == bankKey || bankCanonicalKey(e.ID) == bankKey {
-				targetEntIDs[e.ID] = true
-			}
-		}
-
-		pockets := []string{}
-		pocketNames := []string{}
-		for _, a := range accounts {
-			if targetEntIDs[a.EntityID] || bankCanonicalKey(a.EntityID) == bankKey {
-				prefix := "📦"
-				if isPrimaryFiAccount(a) {
-					prefix = "⭐"
-				}
-				pockets = append(pockets, fmt.Sprintf("%s %s (%s)", prefix, a.Name, formatCopDots(a.Balance)))
-				pocketNames = append(pocketNames, a.Name)
-			}
-		}
-		if len(pockets) > 0 {
-			pockets = append(pockets, "❌ Ignorar / Cancelar")
-			pocketNames = append(pocketNames, "Ignorar / Cancelar")
-			out := map[string]interface{}{
-				"success":      true,
-				"pockets":      pockets,
-				"pocket_names": pocketNames,
-			}
-			b, _ := json.Marshal(out)
-			return string(b)
 		}
 	}
 
