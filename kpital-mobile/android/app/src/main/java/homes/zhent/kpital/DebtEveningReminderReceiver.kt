@@ -29,7 +29,8 @@ class DebtEveningReminderReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             "android.intent.action.QUICKBOOT_POWERON",
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                Log.i(TAG, "Sistema reiniciado o APK actualizado ($action). Reconectando KpitalNotificationListener y alarma 8PM...")
+                Log.i(TAG, "Sistema reiniciado o APK actualizado ($action). Reconectando KpitalNotificationListener, KeepAlive y alarma 8PM...")
+                KpitalKeepAliveService.startIfPermitted(appContext)
                 KpitalNotificationListener.requestRebindIfDisconnected(appContext, forceRebind = true)
                 DebtAlertManager.scheduleDaily8PmAlarm(appContext)
                 val isPkgUpdate = (action == Intent.ACTION_MY_PACKAGE_REPLACED)

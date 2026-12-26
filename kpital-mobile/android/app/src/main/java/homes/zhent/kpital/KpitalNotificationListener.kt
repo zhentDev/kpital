@@ -78,6 +78,17 @@ class KpitalNotificationListener : NotificationListenerService() {
             }
         }
 
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.isIgnoringBatteryOptimizations(context.applicationContext.packageName) == true
+                } catch (_: Exception) {
+                    false
+                }
+            } else true
+        }
+
         fun getDiagnosticsText(context: Context): String {
             val appCtx = context.applicationContext
             val component = ComponentName(appCtx, KpitalNotificationListener::class.java)
@@ -100,6 +111,8 @@ class KpitalNotificationListener : NotificationListenerService() {
             val postNotifGranted = if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
             } else true
+            val batteryUnrestricted = isIgnoringBatteryOptimizations(appCtx)
+            val keepAliveActive = KpitalKeepAliveService.isRunning
             val appVer = try {
                 appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "?"
             } catch (_: Exception) { "?" }
@@ -107,6 +120,7 @@ class KpitalNotificationListener : NotificationListenerService() {
             val sb = StringBuilder()
             sb.append("App: v$appVer | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL}\n")
             sb.append("Acceso Notif: ${if (notifGranted) "SÍ" else "NO"} | Overlay: ${if (overlayGranted) "SÍ" else "NO"} | PostNotif: ${if (postNotifGranted) "SÍ" else "NO"}\n")
+            sb.append("Batería: ${if (batteryUnrestricted) "SIN RESTRICCIONES" else "⚠️ OPTIMIZADA"} | KeepAlive: ${if (keepAliveActive) "ACTIVO" else "INACTIVO"}\n")
             sb.append("Enlace OS: ${if (isConnected) "CONECTADO" else "DESCONECTADO"} | Comp: $compState\n")
             sb.append("Ciclo: create=${onCreateCount.get()} bind=${onBindCount.get()} conn=${onConnectedCount.get()} | Vistas: post=${totalPostedSeen.get()} del=${totalRemovedSeen.get()}")
             if (recentDiagLogs.isNotEmpty()) {
@@ -286,7 +300,7 @@ class KpitalNotificationListener : NotificationListenerService() {
                 }
 
                 val now = System.currentTimeMillis()
-                if (!forceRebind && (now - lastRebindRequestMs) < 1500L) {
+                if (!forceRebind && (now - lastRebindRequestMs) < 15_000L) {
                     return
                 }
                 lastRebindRequestMs = now
@@ -488,6 +502,8 @@ class KpitalNotificationListener : NotificationListenerService() {
         recordDiag("🟢 onListenerConnected()")
         Log.i(TAG, "🟢 KpitalNotificationListener conectado exitosamente a Android OS")
         notifyConnectionChanged(true)
+        KpitalKeepAliveService.startIfPermitted(applicationContext)
+        KpitalKeepAliveService.refreshStatusNotification(applicationContext)
         try {
             DebtAlertManager.scheduleDaily8PmAlarm(this)
         } catch (e: Exception) {
@@ -505,6 +521,7 @@ class KpitalNotificationListener : NotificationListenerService() {
         recordDiag("🔴 onListenerDisconnected()")
         Log.w(TAG, "🔴 KpitalNotificationListener desconectado por Android OS")
         notifyConnectionChanged(false)
+        KpitalKeepAliveService.refreshStatusNotification(applicationContext)
 
         val appCtx = applicationContext
         mainHandler.postDelayed({

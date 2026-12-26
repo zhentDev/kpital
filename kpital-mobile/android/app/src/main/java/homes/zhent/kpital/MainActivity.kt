@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var statusTextView: TextView
     private lateinit var overlayStatusTextView: TextView
+    private lateinit var batteryStatusTextView: TextView
     private lateinit var diagnosticsTextView: TextView
     private lateinit var userSessionLayout: LinearLayout
     private lateinit var loginFormLayout: LinearLayout
@@ -292,6 +293,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        KpitalKeepAliveService.startIfPermitted(this)
         KpitalNotificationListener.requestRebindIfDisconnected(this)
         updatePermissionStatus()
         refreshHistoryUI()
@@ -588,8 +590,63 @@ class MainActivity : Activity() {
         }
         collapsibleSettingsCard.addView(overlayHelpView)
 
+        // Estado y Botón de Exención de Batería (Crítico en TECNO HiOS / Android 15)
+        batteryStatusTextView = TextView(this).apply {
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 6, 0, 6)
+        }
+        collapsibleSettingsCard.addView(batteryStatusTextView)
+
+        val batteryButton = Button(this).apply {
+            text = "3. Batería Sin Restricciones (Anti-cierre TECNO / Android 15)"
+            textSize = 11f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#fde68a"))
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#2a1e04"))
+                setStroke(1, Color.parseColor("#f59e0b"))
+            }
+            setPadding(16, 8, 16, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 8)
+            }
+            setOnClickListener {
+                openBatteryOptimizationSettings()
+            }
+        }
+        collapsibleSettingsCard.addView(batteryButton)
+
+        val autoStartButton = Button(this).apply {
+            text = "4. Auto-Start / Phone Master (TECNO HiOS)"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#38bdf8"))
+            background = GradientDrawable().apply {
+                cornerRadius = 12f
+                setColor(Color.parseColor("#0c2340"))
+                setStroke(1, Color.parseColor("#0284c7"))
+            }
+            setPadding(16, 8, 16, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 8)
+            }
+            setOnClickListener {
+                openOemAutoStartSettings()
+            }
+        }
+        collapsibleSettingsCard.addView(autoStartButton)
+
         val appInfoButton = Button(this).apply {
-            text = "3. Info de la App (Ajustes restringidos y Batería)"
+            text = "5. Info de la App (Ajustes restringidos y Permisos)"
             textSize = 11f
             isAllCaps = false
             setTextColor(Color.parseColor("#e2e8f0"))
@@ -2924,6 +2981,56 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openBatteryOptimizationSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Abre Info de la app → Batería → Sin restricciones", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openOemAutoStartSettings() {
+        val candidates = listOf(
+            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"),
+            ComponentName("com.transsion.phonemaster", "com.transsion.phonemaster.autostart.AutoStartActivity"),
+            ComponentName("com.transsion.phonemanager", "com.cyin.himgr.autostart.AutoStartActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+        )
+        for (cn in candidates) {
+            try {
+                val intent = Intent().setComponent(cn)
+                if (packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                    startActivity(intent)
+                    Toast.makeText(this, "Activa Kpital Mobile en Inicio Automático", Toast.LENGTH_LONG).show()
+                    return
+                }
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            Toast.makeText(this, "Activa Inicio automático / Batería sin restricciones aquí o en Phone Master", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Abre Phone Master → Gestión de inicio automático → Activa Kpital Mobile", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun updatePermissionStatus() {
         val notifEnabled = isNotificationServiceEnabled()
         val isBound = KpitalNotificationListener.isConnected
@@ -2955,6 +3062,18 @@ class MainActivity : Activity() {
         overlayStatusTextView.text = if (overlayEnabled) "● Ventana Emergente Automática: ACTIVO" else "○ Ventana Emergente Automática: PENDIENTE"
         overlayStatusTextView.setTextColor(if (overlayEnabled) Color.parseColor("#10b981") else Color.parseColor("#f59e0b"))
 
+        val batteryUnrestricted = KpitalNotificationListener.isIgnoringBatteryOptimizations(this)
+        if (::batteryStatusTextView.isInitialized) {
+            batteryStatusTextView.text = if (batteryUnrestricted) {
+                "● Batería Sin Restricciones: ACTIVO (Anti-cierre OK)"
+            } else {
+                "⚠️ Batería: OPTIMIZADA (TECNO puede desconectar el motor)"
+            }
+            batteryStatusTextView.setTextColor(
+                if (batteryUnrestricted) Color.parseColor("#10b981") else Color.parseColor("#f59e0b")
+            )
+        }
+
         if (::diagnosticsTextView.isInitialized) {
             diagnosticsTextView.text = KpitalNotificationListener.getDiagnosticsText(this)
         }
@@ -2972,12 +3091,21 @@ class MainActivity : Activity() {
                 }
                 !isBound -> {
                     permissionAlertBanner.visibility = View.VISIBLE
-                    permissionAlertText.text = "🟡 Android aún no enlaza el servicio bancario (posible ahorro de batería o actualización reciente)."
-                    permissionAlertActionBtn.text = "🔄 Reconectar servicio"
+                    permissionAlertText.text = "🟡 Enlace OS desconectado en segundo plano.\nSin reiniciar el cel: toca abajo, apaga y vuelve a prender 'Kpital Push Engine' (y asegúrate de activar Batería Sin Restricciones)."
+                    permissionAlertActionBtn.text = "🔄 Abrir Acceso a Notificaciones"
                     permissionAlertActionBtn.setOnClickListener {
+                        KpitalKeepAliveService.startIfPermitted(this)
                         KpitalNotificationListener.requestRebindIfDisconnected(this, forceRebind = true)
-                        Toast.makeText(this, "Solicitando reconexión a Android...", Toast.LENGTH_SHORT).show()
-                        updatePermissionStatus()
+                        Toast.makeText(this, "Apaga y vuelve a encender Kpital Push Engine aquí", Toast.LENGTH_LONG).show()
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                }
+                !batteryUnrestricted -> {
+                    permissionAlertBanner.visibility = View.VISIBLE
+                    permissionAlertText.text = "🔋 Activa 'Batería Sin Restricciones' para impedir que TECNO HiOS desconecte Kpital en segundo plano."
+                    permissionAlertActionBtn.text = "🔋 Activar Batería Sin Restricciones"
+                    permissionAlertActionBtn.setOnClickListener {
+                        openBatteryOptimizationSettings()
                     }
                 }
                 !overlayEnabled -> {
