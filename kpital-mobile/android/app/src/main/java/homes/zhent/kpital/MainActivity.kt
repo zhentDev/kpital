@@ -90,6 +90,7 @@ class MainActivity : Activity() {
     private var activeFilter: String = "ALL" // "ALL", "PENDING", "COMPLETED", "DISCARDED"
     private var isCompletedHistoryExpanded: Boolean = false
     private var isDiscardedHistoryExpanded: Boolean = false
+    private var cleanActionsBar: HorizontalScrollView? = null
     private var cleanPendingBtn: Button? = null
     private var cleanPendingAndDiscardedBtn: Button? = null
     private var cleanCompletedBtn: Button? = null
@@ -1132,6 +1133,176 @@ class MainActivity : Activity() {
 
         sectionBankMovements.addView(historyHeader)
 
+        // Barra compacta de limpieza rápida ARRIBA de la lista (sin tener que bajar hasta el final)
+        cleanActionsBar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 12)
+            }
+            visibility = View.GONE
+        }
+        val cleanActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        cleanActionsBar?.addView(cleanActionsRow)
+
+        // 1. Limpiar de golpe TODOS los aplazados + descartadas (con confirmación)
+        cleanPendingAndDiscardedBtn = Button(this).apply {
+            text = "🔥 Limpiar Aplazados + Descartadas"
+            textSize = 11f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#fca5a5"))
+            background = GradientDrawable().apply {
+                cornerRadius = 14f
+                setColor(Color.parseColor("#3b0a14"))
+                setStroke(1, Color.parseColor("#f43f5e"))
+            }
+            setPadding(18, 9, 18, 9)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 8, 0)
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                val all = MovementHistoryManager.getMovements(this@MainActivity)
+                val pCount = all.count { it.status == MovementHistoryManager.STATUS_PENDING }
+                val dCount = all.count { it.status == MovementHistoryManager.STATUS_DISCARDED }
+                val total = pCount + dCount
+                if (total == 0) return@setOnClickListener
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("🔥 Limpieza Total de Bandeja")
+                    .setMessage("¿Seguro que deseas eliminar de golpe:\n• $pCount pendientes / aplazados\n• $dCount descartadas / duplicadas\n\nTotal: $total elemento(s). Los movimientos ya registrados se conservan intactos.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Sí, limpiar todo ($total)") { _, _ ->
+                        val (pRem, dRem) = MovementHistoryManager.clearPendingAndDiscarded(this@MainActivity)
+                        refreshHistoryUI()
+                        Toast.makeText(this@MainActivity, "🧹 Eliminados: $pRem aplazados y $dRem descartadas", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+        cleanActionsRow.addView(cleanPendingAndDiscardedBtn)
+
+        // 2. Limpiar pendientes / aplazados (con confirmación)
+        cleanPendingBtn = Button(this).apply {
+            text = "⏳ Limpiar Aplazados"
+            textSize = 11f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#fcd34d"))
+            background = GradientDrawable().apply {
+                cornerRadius = 14f
+                setColor(Color.parseColor("#271a05"))
+                setStroke(1, Color.parseColor("#f59e0b"))
+            }
+            setPadding(18, 9, 18, 9)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 8, 0)
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                val count = MovementHistoryManager.getMovements(this@MainActivity)
+                    .count { it.status == MovementHistoryManager.STATUS_PENDING }
+                if (count == 0) return@setOnClickListener
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("⏳ Limpiar Aplazados y Pendientes")
+                    .setMessage("¿Seguro que deseas eliminar los $count movimiento(s) pendientes/aplazados del historial local?\n\nEsto NO borra nada de lo que ya registraste en Kpital.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Sí, limpiar ($count)") { _, _ ->
+                        val removed = MovementHistoryManager.clearPendingMovements(this@MainActivity)
+                        refreshHistoryUI()
+                        Toast.makeText(this@MainActivity, "✅ $removed pendientes/aplazados eliminados", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+        cleanActionsRow.addView(cleanPendingBtn)
+
+        // 3. Vaciar descartadas (con confirmación)
+        cleanDiscardedBtn = Button(this).apply {
+            text = "🗑️ Vaciar Descartadas"
+            textSize = 11f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#f87171"))
+            background = GradientDrawable().apply {
+                cornerRadius = 14f
+                setColor(Color.parseColor("#2a0a10"))
+                setStroke(1, Color.parseColor("#ef4444"))
+            }
+            setPadding(18, 9, 18, 9)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 8, 0)
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                val count = MovementHistoryManager.getMovements(this@MainActivity)
+                    .count { it.status == MovementHistoryManager.STATUS_DISCARDED }
+                if (count == 0) return@setOnClickListener
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("🗑️ Vaciar Descartadas")
+                    .setMessage("¿Seguro que deseas eliminar permanentemente las $count notificación(es) descartadas/duplicadas?")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Sí, vaciar ($count)") { _, _ ->
+                        val removed = MovementHistoryManager.clearDiscardedMovements(this@MainActivity)
+                        refreshHistoryUI()
+                        Toast.makeText(this@MainActivity, "🗑️ $removed descartadas eliminadas", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+        cleanActionsRow.addView(cleanDiscardedBtn)
+
+        // 4. Limpiar registrados del historial local (con confirmación)
+        cleanCompletedBtn = Button(this).apply {
+            text = "🧹 Limpiar Registrados"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#94a3b8"))
+            background = GradientDrawable().apply {
+                cornerRadius = 14f
+                setColor(Color.parseColor("#0c111e"))
+                setStroke(1, Color.parseColor("#334155"))
+            }
+            setPadding(18, 9, 18, 9)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            visibility = View.GONE
+            setOnClickListener {
+                val count = MovementHistoryManager.getMovements(this@MainActivity)
+                    .count { it.status == MovementHistoryManager.STATUS_COMPLETED }
+                if (count == 0) return@setOnClickListener
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("🧹 Limpiar Historial de Registrados")
+                    .setMessage("¿Eliminar los $count registros completados del historial local del celular?\n\nTus movimientos ya guardados en Kpital Web NO se borran.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Sí, limpiar ($count)") { _, _ ->
+                        val removed = MovementHistoryManager.clearCompletedMovements(this@MainActivity)
+                        refreshHistoryUI()
+                        Toast.makeText(this@MainActivity, "🧹 $removed registros completados limpiados", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+        cleanActionsRow.addView(cleanCompletedBtn)
+
+        sectionBankMovements.addView(cleanActionsBar)
+
         // Estado Vacío
         emptyHistoryView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1167,159 +1338,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         sectionBankMovements.addView(historyContainer)
-
-        // Botón para limpiar pendientes / aplazados (con confirmación)
-        cleanPendingBtn = Button(this).apply {
-            text = "⏳ Limpiar Pendientes / Aplazados"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#fcd34d"))
-            background = GradientDrawable().apply {
-                cornerRadius = 14f
-                setColor(Color.parseColor("#271a05"))
-                setStroke(1, Color.parseColor("#f59e0b"))
-            }
-            setPadding(20, 12, 20, 12)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 16, 0, 8)
-            }
-            visibility = View.GONE
-            setOnClickListener {
-                val count = MovementHistoryManager.getMovements(this@MainActivity)
-                    .count { it.status == MovementHistoryManager.STATUS_PENDING }
-                if (count == 0) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("⏳ Limpiar Aplazados y Pendientes")
-                    .setMessage("¿Seguro que deseas eliminar los $count movimiento(s) pendientes/aplazados del historial local?\n\nEsto NO borra nada de lo que ya registraste en Kpital.")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Sí, limpiar ($count)") { _, _ ->
-                        val removed = MovementHistoryManager.clearPendingMovements(this@MainActivity)
-                        refreshHistoryUI()
-                        Toast.makeText(this@MainActivity, "✅ $removed pendientes/aplazados eliminados", Toast.LENGTH_SHORT).show()
-                    }
-                    .show()
-            }
-        }
-        sectionBankMovements.addView(cleanPendingBtn)
-
-        // Botón para limpiar de golpe TODOS los aplazados + descartados (con confirmación)
-        cleanPendingAndDiscardedBtn = Button(this).apply {
-            text = "🔥 Limpiar Aplazados + Descartadas de Golpe"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#fca5a5"))
-            background = GradientDrawable().apply {
-                cornerRadius = 14f
-                setColor(Color.parseColor("#3b0a14"))
-                setStroke(1, Color.parseColor("#f43f5e"))
-            }
-            setPadding(20, 12, 20, 12)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 8, 0, 8)
-            }
-            visibility = View.GONE
-            setOnClickListener {
-                val all = MovementHistoryManager.getMovements(this@MainActivity)
-                val pCount = all.count { it.status == MovementHistoryManager.STATUS_PENDING }
-                val dCount = all.count { it.status == MovementHistoryManager.STATUS_DISCARDED }
-                val total = pCount + dCount
-                if (total == 0) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("🔥 Limpieza Total de Bandeja")
-                    .setMessage("¿Seguro que deseas eliminar de golpe:\n• $pCount pendientes / aplazados\n• $dCount descartadas / duplicadas\n\nTotal: $total elemento(s). Los movimientos ya registrados se conservan intactos.")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Sí, limpiar todo ($total)") { _, _ ->
-                        val (pRem, dRem) = MovementHistoryManager.clearPendingAndDiscarded(this@MainActivity)
-                        refreshHistoryUI()
-                        Toast.makeText(this@MainActivity, "🧹 Eliminados: $pRem aplazados y $dRem descartadas", Toast.LENGTH_SHORT).show()
-                    }
-                    .show()
-            }
-        }
-        sectionBankMovements.addView(cleanPendingAndDiscardedBtn)
-
-        // Botón para vaciar descartadas (con confirmación)
-        cleanDiscardedBtn = Button(this).apply {
-            text = "🗑️ Vaciar Todas las Descartadas"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#f87171"))
-            background = GradientDrawable().apply {
-                cornerRadius = 14f
-                setColor(Color.parseColor("#2a0a10"))
-                setStroke(1, Color.parseColor("#ef4444"))
-            }
-            setPadding(20, 12, 20, 12)
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 8, 0, 8)
-            }
-            layoutParams = params
-            visibility = View.GONE
-            setOnClickListener {
-                val count = MovementHistoryManager.getMovements(this@MainActivity)
-                    .count { it.status == MovementHistoryManager.STATUS_DISCARDED }
-                if (count == 0) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("🗑️ Vaciar Descartadas")
-                    .setMessage("¿Seguro que deseas eliminar permanentemente las $count notificación(es) descartadas/duplicadas?")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Sí, vaciar ($count)") { _, _ ->
-                        val removed = MovementHistoryManager.clearDiscardedMovements(this@MainActivity)
-                        refreshHistoryUI()
-                        Toast.makeText(this@MainActivity, "🗑️ $removed descartadas eliminadas", Toast.LENGTH_SHORT).show()
-                    }
-                    .show()
-            }
-        }
-        sectionBankMovements.addView(cleanDiscardedBtn)
-
-        // Botón para limpiar completados (con confirmación)
-        cleanCompletedBtn = Button(this).apply {
-            text = "🧹 Limpiar Registrados del Historial"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#94a3b8"))
-            background = GradientDrawable().apply {
-                cornerRadius = 14f
-                setColor(Color.parseColor("#0c111e"))
-                setStroke(1, Color.parseColor("#1e293b"))
-            }
-            setPadding(20, 12, 20, 12)
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 8, 0, 10)
-            }
-            layoutParams = params
-            setOnClickListener {
-                val count = MovementHistoryManager.getMovements(this@MainActivity)
-                    .count { it.status == MovementHistoryManager.STATUS_COMPLETED }
-                if (count == 0) return@setOnClickListener
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("🧹 Limpiar Historial de Registrados")
-                    .setMessage("¿Eliminar los $count registros completados del historial local del celular?\n\nTus movimientos ya guardados en Kpital Web NO se borran.")
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Sí, limpiar ($count)") { _, _ ->
-                        val removed = MovementHistoryManager.clearCompletedMovements(this@MainActivity)
-                        refreshHistoryUI()
-                        Toast.makeText(this@MainActivity, "🧹 $removed registros completados limpiados", Toast.LENGTH_SHORT).show()
-                    }
-                    .show()
-            }
-        }
-        sectionBankMovements.addView(cleanCompletedBtn)
 
         root.addView(sectionBankMovements)
     }
@@ -1388,15 +1406,21 @@ class MainActivity : Activity() {
         completedFilterBtn?.text = "🟢 Registrados ($completedCount)"
         discardedFilterBtn?.text = "🗑️ Descartadas ($discardedCount)"
 
-        cleanPendingBtn?.text = "⏳ Limpiar Pendientes / Aplazados ($pendingCount)"
+        cleanPendingBtn?.text = "⏳ Limpiar Aplazados ($pendingCount)"
         cleanDiscardedBtn?.text = "🗑️ Vaciar Descartadas ($discardedCount)"
-        cleanPendingAndDiscardedBtn?.text = "🔥 Limpiar Aplazados + Descartadas (${pendingCount + discardedCount})"
-        cleanCompletedBtn?.text = "🧹 Limpiar Registrados del Historial ($completedCount)"
+        cleanPendingAndDiscardedBtn?.text = "🔥 Aplazados + Descartadas (${pendingCount + discardedCount})"
+        cleanCompletedBtn?.text = "🧹 Limpiar Registrados ($completedCount)"
 
-        cleanPendingBtn?.visibility = if (pendingCount > 0 && (activeFilter == "PENDING" || activeFilter == "ALL")) View.VISIBLE else View.GONE
-        cleanDiscardedBtn?.visibility = if (discardedCount > 0 && (activeFilter == "DISCARDED" || activeFilter == "ALL")) View.VISIBLE else View.GONE
-        cleanPendingAndDiscardedBtn?.visibility = if (pendingCount > 0 && discardedCount > 0 && activeFilter == "ALL") View.VISIBLE else View.GONE
-        cleanCompletedBtn?.visibility = if (completedCount > 0 && (activeFilter == "COMPLETED" || activeFilter == "ALL")) View.VISIBLE else View.GONE
+        val showPendingClean = pendingCount > 0 && (activeFilter == "PENDING" || activeFilter == "ALL")
+        val showDiscardedClean = discardedCount > 0 && (activeFilter == "DISCARDED" || activeFilter == "ALL")
+        val showBothClean = pendingCount > 0 && discardedCount > 0 && activeFilter == "ALL"
+        val showCompletedClean = completedCount > 0 && (activeFilter == "COMPLETED" || activeFilter == "ALL")
+
+        cleanPendingBtn?.visibility = if (showPendingClean) View.VISIBLE else View.GONE
+        cleanDiscardedBtn?.visibility = if (showDiscardedClean) View.VISIBLE else View.GONE
+        cleanPendingAndDiscardedBtn?.visibility = if (showBothClean) View.VISIBLE else View.GONE
+        cleanCompletedBtn?.visibility = if (showCompletedClean) View.VISIBLE else View.GONE
+        cleanActionsBar?.visibility = if (showPendingClean || showDiscardedClean || showBothClean || showCompletedClean) View.VISIBLE else View.GONE
 
         historyContainer.removeAllViews()
 
