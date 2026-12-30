@@ -123,6 +123,7 @@ export default function AssignMovementModal({
     return firstActiveRec?.id || firstActive?.id || debts[0]?.id || "";
   });
   const [selectedParticipantId, setSelectedParticipantId] = useState("");
+  const [confirmDebtOverpayment, setConfirmDebtOverpayment] = useState(false);
   const isIncoming = movement?.type === "credit" || movement?.budgetItemType === "income";
   const [debtMode, setDebtMode] = useState(debts.length === 0 ? "new" : "existing"); // "existing" | "new" | "multi"
   const [multiDebtSplits, setMultiDebtSplits] = useState({}); // { [debtId]: { amount, participantId, participantName, alreadyRegistered } }
@@ -622,6 +623,45 @@ export default function AssignMovementModal({
     );
   }, [debts]);
 
+  // Smart overpayment detection for single-debt mode
+  const selectedDebtOverpaymentInfo = useMemo(() => {
+    if (activeTab !== "debt" || debtMode !== "existing" || !selectedDebtId || alreadyRegisteredInDebt) {
+      return null;
+    }
+    const debt = activeDebts.find((d) => d.id === selectedDebtId);
+    if (!debt) return null;
+    const currentRem = Number(debt.remainingAmount !== undefined ? debt.remainingAmount : debt.totalAmount || 0);
+    const excess = Math.round((movementAmount - currentRem) * 100) / 100;
+    if (currentRem <= 0 || excess <= 0.5) return null;
+
+    const personName = (debt.debtor || debt.creditor || "").trim();
+    const personKey = personName.toLowerCase();
+    const otherActiveDebts = activeDebts.filter(
+      (d) => d.id !== debt.id && Number(d.remainingAmount !== undefined ? d.remainingAmount : d.totalAmount || 0) > 0
+    );
+    const otherSamePersonDebts = personKey
+      ? otherActiveDebts.filter((d) => {
+          const otherName = (d.debtor || d.creditor || "").trim().toLowerCase();
+          return otherName && (otherName === personKey || otherName.includes(personKey) || personKey.includes(otherName));
+        })
+      : [];
+
+    const samePersonTotalRem = currentRem + otherSamePersonDebts.reduce(
+      (s, d) => s + Number(d.remainingAmount !== undefined ? d.remainingAmount : d.totalAmount || 0),
+      0
+    );
+
+    return {
+      debt,
+      personName: personName || "esta persona",
+      currentRem,
+      excess,
+      otherSamePersonDebts,
+      otherActiveDebts,
+      samePersonTotalRem,
+    };
+  }, [activeTab, debtMode, selectedDebtId, alreadyRegisteredInDebt, activeDebts, movementAmount]);
+
   if (!movement) return null;
 
   const handleConfirm = () => {
@@ -718,7 +758,7 @@ export default function AssignMovementModal({
             alreadyRegistered: Boolean(item.alreadyRegistered),
           }));
 
-        if (distributions.length === 0 || multiDebtRemaining !== 0) return;
+        if (distributions.length === 0 || multiDebtRemaining < 0 || (multiDebtRemaining > 0 && !confirmDebtOverpayment)) return;
 
         onReclassify({
           movementId: movement.id,
@@ -810,9 +850,9 @@ export default function AssignMovementModal({
     (activeTab === "internal_transfer" && !selectedTransferAccId) ||
     (activeTab === "debt" && (
       debtMode === "multi"
-        ? (multiDebtRemaining !== 0 || totalMultiDebtAssigned <= 0)
+        ? (totalMultiDebtAssigned <= 0 || multiDebtRemaining < 0 || (multiDebtRemaining > 0 && !confirmDebtOverpayment))
         : debtMode === "existing"
-        ? !selectedDebtId
+        ? (!selectedDebtId || (Boolean(selectedDebtOverpaymentInfo) && !confirmDebtOverpayment))
         : (!newDebtData.concept?.trim() || !newDebtData.debtor?.trim() || !newDebtData.totalAmount || Number(newDebtData.totalAmount) <= 0)
     )) ||
     (activeTab === "credit_card" && !selectedCardId) ||
@@ -2804,7 +2844,10 @@ export default function AssignMovementModal({
                         return (
                           <div
                             key={debt.id}
-                            onClick={() => setSelectedDebtId(debt.id)}
+                            onClick={() => {
+                              setSelectedDebtId(debt.id);
+                              setConfirmDebtOverpayment(false);
+                            }}
                             style={{
                               padding: "12px 16px",
                               borderRadius: "12px",
@@ -2954,6 +2997,131 @@ export default function AssignMovementModal({
                               </div>
                             )}
 
+                            {/* Smart Overpayment Detection & Multi-Debt Cascade Confirmation */}
+                            {isSelected && selectedDebtOverpaymentInfo && selectedDebtOverpaymentInfo.debt.id === debt.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  marginTop: 10,
+                                  padding: "12px 14px",
+                                  borderRadius: "10px",
+                                  background: isLight ? "#fffbeb" : "rgba(245, 158, 11, 0.14)",
+                                  border: isLight ? "1.5px solid #f59e0b" : "1.5px solid rgba(251, 191, 36, 0.55)",
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 9,
+                                }}
+                              >
+                                <div style={{ fontSize: "0.78rem", color: isLight ? "#92400e" : "#fde68a", lineHeight: 1.4 }}>
+                                  <strong>⚠️ El pago supera el saldo de esta deuda:</strong> Recibiste{" "}
+                                  <strong>{formatMoney(movementAmount, currency)}</strong> pero esta deuda solo requiere{" "}
+                                  <strong>{formatMoney(selectedDebtOverpaymentInfo.currentRem, currency)}</strong>{" "}
+                                  (sobran <strong>{formatMoney(selectedDebtOverpaymentInfo.excess, currency)}</strong>).
+                                </div>
+
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                                  {selectedDebtOverpaymentInfo.otherSamePersonDebts.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const cascadeList = [
+                                          selectedDebtOverpaymentInfo.debt,
+                                          ...selectedDebtOverpaymentInfo.otherSamePersonDebts,
+                                        ];
+                                        const nextSplits = {};
+                                        let rem = movementAmount;
+                                        cascadeList.forEach((dItem) => {
+                                          const dRem = Number(
+                                            dItem.remainingAmount !== undefined ? dItem.remainingAmount : dItem.totalAmount || 0
+                                          );
+                                          const alloc = Math.min(rem, dRem);
+                                          if (alloc > 0) {
+                                            nextSplits[dItem.id] = {
+                                              amount: alloc,
+                                              participantId: null,
+                                              participantName: null,
+                                              alreadyRegistered: false,
+                                            };
+                                            rem = Math.round((rem - alloc) * 100) / 100;
+                                          }
+                                        });
+                                        setMultiDebtSplits(nextSplits);
+                                        setConfirmDebtOverpayment(false);
+                                        setDebtMode("multi");
+                                      }}
+                                      style={{
+                                        padding: "7px 12px",
+                                        borderRadius: "8px",
+                                        border: "none",
+                                        background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                                        color: "#ffffff",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      ⚡ Saldar todas las deudas de {selectedDebtOverpaymentInfo.personName} (
+                                      {1 + selectedDebtOverpaymentInfo.otherSamePersonDebts.length} deudas ·{" "}
+                                      {formatMoney(Math.min(movementAmount, selectedDebtOverpaymentInfo.samePersonTotalRem), currency)})
+                                    </button>
+                                  )}
+
+                                  {selectedDebtOverpaymentInfo.otherActiveDebts.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setMultiDebtSplits({
+                                          [selectedDebtOverpaymentInfo.debt.id]: {
+                                            amount: selectedDebtOverpaymentInfo.currentRem,
+                                            participantId: selectedParticipantId || null,
+                                            participantName: null,
+                                            alreadyRegistered: false,
+                                          },
+                                        });
+                                        setConfirmDebtOverpayment(false);
+                                        setDebtMode("multi");
+                                      }}
+                                      style={{
+                                        padding: "7px 12px",
+                                        borderRadius: "8px",
+                                        border: isLight ? "1px solid #d97706" : "1px solid rgba(251, 191, 36, 0.5)",
+                                        background: isLight ? "#ffffff" : "rgba(15, 23, 42, 0.6)",
+                                        color: isLight ? "#92400e" : "#fcd34d",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      🎯 Asignar sobrante ({formatMoney(selectedDebtOverpaymentInfo.excess, currency)}) a otra deuda
+                                    </button>
+                                  )}
+                                </div>
+
+                                <label
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "flex-start",
+                                    gap: 8,
+                                    cursor: "pointer",
+                                    fontSize: "0.74rem",
+                                    color: isLight ? "#78350f" : "#fef3c7",
+                                    userSelect: "none",
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={confirmDebtOverpayment}
+                                    onChange={(e) => setConfirmDebtOverpayment(e.target.checked)}
+                                    style={{ marginTop: 2, accentColor: "#d97706", cursor: "pointer" }}
+                                  />
+                                  <span>
+                                    <strong>Confirmo aplicar solo a esta deuda</strong> (no tocar otras deudas; el excedente de{" "}
+                                    {formatMoney(selectedDebtOverpaymentInfo.excess, currency)} es intencional).
+                                  </span>
+                                </label>
+                              </div>
+                            )}
+
                             {/* Checkbox para cobro ya registrado manualmente */}
                             {isSelected && (
                               <div
@@ -3064,6 +3232,43 @@ export default function AssignMovementModal({
                     </strong>
                   </div>
                 </div>
+
+                {/* Allow confirming when all selected debts are settled and there is an intentional surplus */}
+                {multiDebtRemaining > 0 && totalMultiDebtAssigned > 0 && (
+                  <div
+                    style={{
+                      marginBottom: 14,
+                      padding: "10px 14px",
+                      borderRadius: "10px",
+                      background: isLight ? "#fffbeb" : "rgba(245, 158, 11, 0.14)",
+                      border: isLight ? "1px solid #f59e0b" : "1px solid rgba(251, 191, 36, 0.45)",
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        cursor: "pointer",
+                        fontSize: "0.76rem",
+                        color: isLight ? "#92400e" : "#fde68a",
+                        userSelect: "none",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={confirmDebtOverpayment}
+                        onChange={(e) => setConfirmDebtOverpayment(e.target.checked)}
+                        style={{ marginTop: 2, accentColor: "#d97706", cursor: "pointer" }}
+                      />
+                      <span>
+                        <strong>Sobran {formatMoney(multiDebtRemaining, currency)} por encima de las deudas seleccionadas.</strong>{" "}
+                        Confirmo que este excedente no corresponde a otra deuda (se conservará el monto total recibido de{" "}
+                        {formatMoney(movementAmount, currency)} en tu cuenta).
+                      </span>
+                    </label>
+                  </div>
+                )}
 
                 {/* List of Debts to Distribute Across */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>

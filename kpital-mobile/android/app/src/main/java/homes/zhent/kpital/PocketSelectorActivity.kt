@@ -424,7 +424,7 @@ class PocketSelectorActivity : Activity() {
             var wealthList = mutableListOf<Triple<String, String, String>>() // id, name, icon
             var needsList = mutableListOf<Triple<String, String, String>>()
             var wantsList = mutableListOf<Triple<String, String, String>>()
-            var debtsList = mutableListOf<Triple<String, String, String>>()
+            var debtsList = mutableListOf<MobileDebtOption>()
             var cardsList = mutableListOf<Triple<String, String, String>>()
 
             try {
@@ -449,7 +449,20 @@ class PocketSelectorActivity : Activity() {
                     val dArr = json.optJSONArray("debts") ?: JSONArray()
                     for (i in 0 until dArr.length()) {
                         val o = dArr.getJSONObject(i)
-                        debtsList.add(Triple(o.optString("id"), o.optString("name"), o.optString("icon", "🤝")))
+                        val rawId = o.optString("id")
+                        val dId = o.optString("debtId", rawId.removePrefix("debt_pay:"))
+                        val label = o.optString("name")
+                        val debtor = o.optString("debtor", label.split("•").firstOrNull()?.trim() ?: "Deudor")
+                        debtsList.add(
+                            MobileDebtOption(
+                                id = rawId,
+                                debtId = dId,
+                                debtor = debtor,
+                                label = label,
+                                icon = o.optString("icon", "🤝"),
+                                remainingAmount = o.optDouble("remainingAmount", 0.0)
+                            )
+                        )
                     }
                     val cArr = json.optJSONArray("cards") ?: JSONArray()
                     for (i in 0 until cArr.length()) {
@@ -495,40 +508,154 @@ class PocketSelectorActivity : Activity() {
 
             runOnUiThread {
                 loadingRubros.visibility = View.GONE
+                val submitHelper: (String, String, String) -> Unit = { rId, rName, rPillar ->
+                    submitFinalTransaction(
+                        bank = bank,
+                        account = selectedAccount,
+                        desc = desc,
+                        txType = txType,
+                        finalAmount = finalAmount,
+                        rawText = rawText,
+                        budgetItemId = rId,
+                        budgetItemName = rName,
+                        budgetItemType = rPillar
+                    )
+                }
                 renderRubroSections(
                     rubrosLayout = rubrosLayout,
                     txType = txType,
+                    finalAmount = finalAmount,
                     wealthList = wealthList,
                     needsList = needsList,
                     wantsList = wantsList,
                     debtsList = debtsList,
                     cardsList = cardsList,
-                    onRubroSelected = { rId, rName, rPillar ->
-                        submitFinalTransaction(
-                            bank = bank,
-                            account = selectedAccount,
-                            desc = desc,
-                            txType = txType,
+                    onDebtOverpayment = { chosenDebt ->
+                        showDebtOverpaymentDialog(
+                            chosenDebt = chosenDebt,
+                            allDebts = debtsList,
                             finalAmount = finalAmount,
-                            rawText = rawText,
-                            budgetItemId = rId,
-                            budgetItemName = rName,
-                            budgetItemType = rPillar
+                            onConfirmSubmit = submitHelper
                         )
-                    }
+                    },
+                    onRubroSelected = submitHelper
                 )
             }
         }
     }
 
+    private fun showDebtOverpaymentDialog(
+        chosenDebt: MobileDebtOption,
+        allDebts: List<MobileDebtOption>,
+        finalAmount: Double,
+        onConfirmSubmit: (String, String, String) -> Unit
+    ) {
+        fun fmt(v: Double): String = "$" + String.format(Locale.US, "%,.0f", v).replace(",", ".")
+
+        fun submitMulti(allocs: List<Pair<MobileDebtOption, Double>>) {
+            val spec = allocs.joinToString(",") { "${it.first.debtId}=${Math.round(it.second)}" }
+            val totalAlloc = allocs.sumOf { it.second }
+            val excess = Math.max(0.0, finalAmount - totalAlloc)
+            val distinctDebtors = allocs.map { it.first.debtor }.distinct().joinToString(", ")
+            val excessTag = if (excess >= 1.0) " + ${fmt(excess)} excedente" else ""
+            val label = "💸 Deudas Pagadas • $distinctDebtors (${allocs.size} saldadas$excessTag)"
+            onConfirmSubmit("debt_pay_multi:$spec", label, "income")
+        }
+
+        val allocs = mutableListOf(Pair(chosenDebt, Math.min(finalAmount, chosenDebt.remainingAmount)))
+
+        fun promptNext() {
+            val allocatedIds = allocs.map { it.first.debtId }.toSet()
+            val totalAlloc = allocs.sumOf { it.second }
+            val remainingExcess = Math.max(0.0, finalAmount - totalAlloc)
+            val remainingDebts = allDebts.filter { it.debtId !in allocatedIds && it.remainingAmount > 0.0 }
+            val sameDebtorOthers = remainingDebts.filter {
+                it.debtor.equals(chosenDebt.debtor, ignoreCase = true) ||
+                    it.debtor.contains(chosenDebt.debtor, ignoreCase = true) ||
+                    chosenDebt.debtor.contains(it.debtor, ignoreCase = true)
+            }
+
+            val options = mutableListOf<String>()
+            val actions = mutableListOf<() -> Unit>()
+
+            if (sameDebtorOthers.isNotEmpty() && remainingExcess >= 1.0) {
+                val cascade = allocs.toMutableList()
+                var rem = remainingExcess
+                for (d in sameDebtorOthers) {
+                    if (rem <= 0.0) break
+                    val take = Math.min(rem, d.remainingAmount)
+                    if (take > 0.0) {
+                        cascade.add(Pair(d, take))
+                        rem -= take
+                    }
+                }
+                val cTotal = cascade.sumOf { it.second }
+                val cExcess = Math.max(0.0, finalAmount - cTotal)
+                val extraTag = if (cExcess >= 1.0) " (+${fmt(cExcess)} sobrante)" else ""
+                options.add("⚡ Saldar TODAS las deudas de ${chosenDebt.debtor} (${cascade.size} • ${fmt(cTotal)}$extraTag)")
+                actions.add { submitMulti(cascade) }
+            }
+
+            if (remainingDebts.isNotEmpty() && remainingExcess >= 1.0) {
+                options.add("🎯 Elegir otra deuda para el sobrante (${fmt(remainingExcess)})")
+                actions.add {
+                    val labels = remainingDebts.map { d ->
+                        val alloc = Math.min(remainingExcess, d.remainingAmount)
+                        "${d.icon} ${d.label} (aplicar ${fmt(alloc)})"
+                    }.toTypedArray()
+                    AlertDialog.Builder(this)
+                        .setTitle("Sobrante: ${fmt(remainingExcess)}")
+                        .setItems(labels) { _, idx ->
+                            val picked = remainingDebts[idx]
+                            val take = Math.min(remainingExcess, picked.remainingAmount)
+                            allocs.add(Pair(picked, take))
+                            val newExcess = finalAmount - allocs.sumOf { it.second }
+                            val moreExist = allDebts.any { d -> allocs.none { it.first.debtId == d.debtId } && d.remainingAmount > 0.0 }
+                            if (newExcess < 1.0 || !moreExist) {
+                                submitMulti(allocs)
+                            } else {
+                                promptNext()
+                            }
+                        }
+                        .setNegativeButton("Volver") { _, _ -> promptNext() }
+                        .show()
+                }
+            }
+
+            val optOnlyLabel = if (allocs.size == 1) {
+                "✅ Solo aplicar a esta deuda de ${chosenDebt.debtor} (no tocar otras)"
+            } else {
+                "✅ Confirmar solo estas ${allocs.size} deudas (sobran ${fmt(remainingExcess)})"
+            }
+            options.add(optOnlyLabel)
+            actions.add {
+                if (allocs.size == 1) {
+                    onConfirmSubmit(chosenDebt.id, "💸 Deudas Pagadas • ${chosenDebt.debtor}", "income")
+                } else {
+                    submitMulti(allocs)
+                }
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("⚠️ El pago (${fmt(finalAmount)}) supera la deuda")
+                .setItems(options.toTypedArray()) { _, idx -> actions[idx]() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+
+        promptNext()
+    }
+
     private fun renderRubroSections(
         rubrosLayout: LinearLayout,
         txType: String,
+        finalAmount: Double,
         wealthList: List<Triple<String, String, String>>,
         needsList: List<Triple<String, String, String>>,
         wantsList: List<Triple<String, String, String>>,
-        debtsList: List<Triple<String, String, String>> = emptyList(),
+        debtsList: List<MobileDebtOption> = emptyList(),
         cardsList: List<Triple<String, String, String>> = emptyList(),
+        onDebtOverpayment: ((MobileDebtOption) -> Unit)? = null,
         onRubroSelected: (String, String, String) -> Unit
     ) {
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
@@ -536,9 +663,12 @@ class PocketSelectorActivity : Activity() {
             if (debtsList.isNotEmpty()) {
                 addPillarHeader(rubrosLayout, "🤝 ¿A cuál préstamo o deuda abona? (Descuenta saldo en 1 toque)", "#f59e0b", "#271a05")
                 for (d in debtsList) {
-                    val personTitle = d.second.split("•").firstOrNull()?.trim() ?: d.second
-                    addRubroButton(rubrosLayout, d.second, d.third, "#f59e0b", "#271a05") {
-                        onRubroSelected(d.first, "💸 Deudas Pagadas • $personTitle", "income")
+                    addRubroButton(rubrosLayout, d.label, d.icon, "#f59e0b", "#271a05") {
+                        if (d.remainingAmount > 0.0 && finalAmount > d.remainingAmount + 0.5 && onDebtOverpayment != null) {
+                            onDebtOverpayment(d)
+                        } else {
+                            onRubroSelected(d.id, "💸 Deudas Pagadas • ${d.debtor}", "income")
+                        }
                     }
                 }
             }

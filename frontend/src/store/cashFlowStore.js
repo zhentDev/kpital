@@ -2353,18 +2353,22 @@ export const useCashFlowStore = create(
 
           // Update parent expense entry
           const summaryConcepts = concepts.slice(0, 3).join(", ") + (concepts.length > 3 ? ` (+${concepts.length - 3})` : "");
+          const totalDistributed = distList.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+          const overpaymentExcess = Math.max(0, Math.round(((Number(expense.amount) || 0) - totalDistributed) * 100) / 100);
+          const excessLabel = overpaymentExcess > 0 ? ` + $${Math.round(overpaymentExcess).toLocaleString("es-CO")} excedente` : "";
           updatedExpenses = updatedExpenses.map((exp) => {
             if (exp.id !== movementId) return exp;
             return {
               ...exp,
               description: `Cobro Préstamos (${concepts.length}): ${summaryConcepts}`,
-              budgetItemId: null,
-              budgetItemName: `Cobro Préstamos Múltiples (${concepts.length})`,
+              budgetItemId: isReceivable ? "debt_collection" : null,
+              budgetItemName: `💸 Deudas Pagadas (${concepts.length} saldadas${excessLabel})`,
               budgetItemType: isReceivable ? "income" : "needs",
               type: isReceivable ? "credit" : (exp.type || "debit"),
               isDebtPayment: true,
               isDebtCollection: isReceivable,
               debtDistributions: distList,
+              overpaymentExcess,
             };
           });
 

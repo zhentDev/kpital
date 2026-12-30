@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -678,11 +679,30 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 
 	isSalaryTx := strings.EqualFold(txType, "credit") && (budgetItemId == "income_salary" || budgetItemId == "in_salary" || strings.Contains(rawLower, "citibank") || strings.Contains(strings.ToLower(budgetItemName), "salario") || strings.Contains(strings.ToLower(budgetItemName), "nómina"))
 	isLoanTx := budgetItemId == "loan_receivable" || budgetItemType == "receivable" || budgetItemType == "loan"
+	type mobileDebtAlloc struct {
+		DebtID string
+		Amount float64
+	}
 	targetDebtId := ""
-	if strings.HasPrefix(budgetItemId, "debt_pay:") {
+	multiDebtAllocs := []mobileDebtAlloc{}
+	if strings.HasPrefix(budgetItemId, "debt_pay_multi:") {
+		rawSpec := strings.TrimSpace(strings.TrimPrefix(budgetItemId, "debt_pay_multi:"))
+		for _, part := range strings.Split(rawSpec, ",") {
+			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+			if len(kv) == 2 {
+				dId := strings.TrimSpace(kv[0])
+				if val, err := strconv.ParseFloat(strings.TrimSpace(kv[1]), 64); err == nil && dId != "" && val > 0 {
+					multiDebtAllocs = append(multiDebtAllocs, mobileDebtAlloc{DebtID: dId, Amount: val})
+				}
+			}
+		}
+		if len(multiDebtAllocs) > 0 {
+			targetDebtId = multiDebtAllocs[0].DebtID
+		}
+	} else if strings.HasPrefix(budgetItemId, "debt_pay:") {
 		targetDebtId = strings.TrimSpace(strings.TrimPrefix(budgetItemId, "debt_pay:"))
 	}
-	isDebtCollectionTx := strings.EqualFold(txType, "credit") && !isSalaryTx && (budgetItemId == "" || budgetItemId == "debt_collection" || targetDebtId != "")
+	isDebtCollectionTx := strings.EqualFold(txType, "credit") && !isSalaryTx && (budgetItemId == "" || budgetItemId == "debt_collection" || targetDebtId != "" || len(multiDebtAllocs) > 0)
 	effectiveBudgetId := budgetItemId
 	effectiveBudgetName := budgetItemName
 	effectiveBudgetType := budgetItemType
@@ -732,6 +752,21 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		if targetDebtId != "" {
 			extraMap["debtId"] = targetDebtId
 		}
+		if len(multiDebtAllocs) > 0 {
+			distJson := make([]map[string]interface{}, 0, len(multiDebtAllocs))
+			totalAllocated := 0.0
+			for _, a := range multiDebtAllocs {
+				distJson = append(distJson, map[string]interface{}{
+					"debtId": a.DebtID,
+					"amount": a.Amount,
+				})
+				totalAllocated += a.Amount
+			}
+			extraMap["debtDistributions"] = distJson
+			if excess := math.Round((amount-totalAllocated)*100) / 100; excess > 0 {
+				extraMap["overpaymentExcess"] = excess
+			}
+		}
 	}
 
 	payload := map[string]interface{}{
@@ -759,7 +794,11 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		return err
 	}
 
-	if targetDebtId != "" && amount > 0 {
+	if len(multiDebtAllocs) > 0 {
+		for _, alloc := range multiDebtAllocs {
+			_ = applyMobileDebtPaymentInSupabase(alloc.DebtID, txId, alloc.Amount, dateStr, targetName, description)
+		}
+	} else if targetDebtId != "" && amount > 0 {
 		_ = applyMobileDebtPaymentInSupabase(targetDebtId, txId, amount, dateStr, targetName, description)
 	}
 
@@ -862,7 +901,7 @@ func applyMobileDebtPaymentInSupabase(debtId, movementId string, amount float64,
 
 	nowIso := time.Now().UTC().Format(time.RFC3339)
 	newLog := map[string]interface{}{
-		"id":            "pay_debt_" + movementId,
+		"id":            fmt.Sprintf("pay_debt_%s_%s", movementId, debtId),
 		"movementId":    movementId,
 		"date":          dateStr,
 		"amount":        amount,
