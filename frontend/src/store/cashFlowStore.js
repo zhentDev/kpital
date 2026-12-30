@@ -89,6 +89,16 @@ function computeCardUsedLimit(card, purchasesList = []) {
   return Math.max(0, Number(card?.usedLimit) || 0);
 }
 
+// Always derive calibrationOffset from the clamped target usedLimit so paying off a card
+// can NEVER create a hidden negative offset hole that swallows future purchases.
+function computeCalibratedOffset(cardId, targetUsedLimit, purchasesList = []) {
+  const cardPurchasesTotal = (purchasesList || [])
+    .filter((p) => p && p.cardId === cardId)
+    .reduce((sum, p) => sum + (Number(p.totalAmount) || Number(p.amount) || 0), 0);
+  const clampedUsed = Math.max(0, Number(targetUsedLimit) || 0);
+  return Number((clampedUsed - cardPurchasesTotal).toFixed(2));
+}
+
 // Helper: Filter recurring items for forward inheritance
 function getRecurringItems(items = [], targetPeriod) {
   return items
@@ -1908,13 +1918,11 @@ export const useCashFlowStore = create(
         const updatedCards = (state.creditCards || []).map((c) => {
           if (c.id === targetCardId) {
             const currentUsed = Number(c.usedLimit) || 0;
-            const prevOffset = getCardCalibrationOffset(c);
             let nextUsed = Math.max(0, Number((currentUsed - amount).toFixed(2)));
-            let nextOffset = Number((prevOffset - amount).toFixed(2));
             if (nextUsed > 0 && nextUsed < 1) {
-              nextOffset = Number((nextOffset - nextUsed).toFixed(2));
               nextUsed = 0;
             }
+            const nextOffset = computeCalibratedOffset(c.id, nextUsed, state.creditPurchases);
             return {
               ...c,
               usedLimit: nextUsed,
@@ -1979,13 +1987,11 @@ export const useCashFlowStore = create(
           const nowIso = new Date().toISOString();
           updatedCards = updatedCards.map((c) => {
             if (c.id === effectiveCardId) {
-              const prevOffset = getCardCalibrationOffset(c);
               let nextUsed = Math.max(0, Number((currentUsed - totalAmount).toFixed(2)));
-              let nextOffset = Number((prevOffset - totalAmount).toFixed(2));
               if (nextUsed > 0 && nextUsed < 1) {
-                nextOffset = Number((nextOffset - nextUsed).toFixed(2));
                 nextUsed = 0;
               }
+              const nextOffset = computeCalibratedOffset(c.id, nextUsed, state.creditPurchases);
               return {
                 ...c,
                 usedLimit: nextUsed,
@@ -3560,13 +3566,11 @@ export const useCashFlowStore = create(
           const updatedCards = state.creditCards.map((c) => {
             if (breakdownMap[c.id] !== undefined) {
               const currentUsed = Number(c.usedLimit) || 0;
-              const prevOffset = getCardCalibrationOffset(c);
               let nextUsed = Math.max(0, Number((currentUsed - breakdownMap[c.id]).toFixed(2)));
-              let nextOffset = Number((prevOffset - breakdownMap[c.id]).toFixed(2));
               if (nextUsed > 0 && nextUsed < 1) {
-                nextOffset = Number((nextOffset - nextUsed).toFixed(2));
                 nextUsed = 0;
               }
+              const nextOffset = computeCalibratedOffset(c.id, nextUsed, state.creditPurchases);
               return {
                 ...c,
                 usedLimit: nextUsed,
@@ -3639,11 +3643,12 @@ export const useCashFlowStore = create(
             const nowIso = new Date().toISOString();
             updatedCards = state.creditCards.map((c) => {
               if (breakdownMap[c.id] !== undefined) {
-                const prevOffset = getCardCalibrationOffset(c);
+                const nextUsed = Number(((Number(c.usedLimit) || 0) + breakdownMap[c.id]).toFixed(2));
+                const nextOffset = computeCalibratedOffset(c.id, nextUsed, state.creditPurchases);
                 return {
                   ...c,
-                  usedLimit: Number(((Number(c.usedLimit) || 0) + breakdownMap[c.id]).toFixed(2)),
-                  calibrationOffset: Number((prevOffset + breakdownMap[c.id]).toFixed(2)),
+                  usedLimit: nextUsed,
+                  calibrationOffset: nextOffset,
                   updatedAt: nowIso,
                 };
               }

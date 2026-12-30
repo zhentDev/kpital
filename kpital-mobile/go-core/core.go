@@ -973,10 +973,32 @@ func applyMobileCreditCardPaymentInSupabase(cardId, movementId, period, dateStr,
 
 	nowIso := time.Now().UTC().Format(time.RFC3339)
 	newUsed := math.Max(0, math.Round((currentUsed-amount)*100)/100)
-	newOffset := math.Round((prevOffset-amount)*100) / 100
 	if newUsed > 0 && newUsed < 1 {
-		newOffset = math.Round((newOffset-newUsed)*100) / 100
 		newUsed = 0
+	}
+	newOffset := math.Round((prevOffset-amount)*100) / 100
+	// Derive calibrationOffset directly from total purchases so paying off a card
+	// can NEVER leave a hidden negative offset hole that swallows future purchases.
+	if cpBytes, errCp := supabaseDo("GET", fmt.Sprintf("/cf_credit_purchases?card_id=eq.%s&user_id=eq.%s&select=total_amount,extra_json", url.QueryEscape(cardId), DefaultOwnerId), nil, ""); errCp == nil {
+		var cpRows []struct {
+			TotalAmount float64                `json:"total_amount"`
+			ExtraJSON   map[string]interface{} `json:"extra_json"`
+		}
+		if json.Unmarshal(cpBytes, &cpRows) == nil && len(cpRows) > 0 {
+			totalPurchases := 0.0
+			for _, cp := range cpRows {
+				amt := cp.TotalAmount
+				if amt <= 0 && cp.ExtraJSON != nil {
+					if v, ok := cp.ExtraJSON["totalAmount"].(float64); ok && v > 0 {
+						amt = v
+					} else if v, ok := cp.ExtraJSON["amount"].(float64); ok && v > 0 {
+						amt = v
+					}
+				}
+				totalPurchases += amt
+			}
+			newOffset = math.Round((newUsed-totalPurchases)*100) / 100
+		}
 	}
 	extraCard["usedLimit"] = newUsed
 	extraCard["calibrationOffset"] = newOffset
