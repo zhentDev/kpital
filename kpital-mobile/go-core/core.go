@@ -592,9 +592,12 @@ func resolvePayrollPeriod(txTime time.Time, payDay int) string {
 	return txTime.Format("2006-01")
 }
 
-var mobileInstallmentsRegex = regexp.MustCompile(`(?i)(\d+)\s*cuotas?`)
+var (
+	mobileInstallmentsRegex = regexp.MustCompile(`(?i)(\d+)\s*cuotas?`)
+	mobileInterestRateRegex = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*%`)
+)
 
-func extractInstallmentsFromAccount(account string) (int, string) {
+func extractInstallmentsFromAccount(account string) (int, string, string, float64) {
 	installments := 1
 	if m := mobileInstallmentsRegex.FindStringSubmatch(account); len(m) > 1 {
 		if n, err := strconv.Atoi(m[1]); err == nil && n >= 1 {
@@ -604,11 +607,42 @@ func extractInstallmentsFromAccount(account string) (int, string) {
 			installments = n
 		}
 	}
+	lowerAcc := strings.ToLower(account)
+	interestType := "zero_interest"
+	rateEA := 0.0
+	if installments > 1 && (strings.Contains(lowerAcc, "con interés") || strings.Contains(lowerAcc, "con interes") || strings.Contains(lowerAcc, "e.a.")) && !strings.Contains(lowerAcc, "0%") {
+		interestType = "standard_interest"
+		if strings.Contains(lowerAcc, "rappi") {
+			rateEA = 24.0
+		} else {
+			rateEA = 24.5
+		}
+		if rm := mobileInterestRateRegex.FindStringSubmatch(account); len(rm) > 1 {
+			if parsedRate, err := strconv.ParseFloat(rm[1], 64); err == nil && parsedRate > 0 {
+				rateEA = parsedRate
+			}
+		}
+	}
 	cleanName := strings.TrimSpace(regexp.MustCompile(`(?i)\s*\(\s*\d+\s*cuotas?[^)]*\)`).ReplaceAllString(account, ""))
 	if cleanName == "" {
 		cleanName = strings.TrimSpace(account)
 	}
-	return installments, cleanName
+	return installments, cleanName, interestType, rateEA
+}
+
+func computeMobileMonthlyInstallment(amount float64, installments int, interestType string, rateEA float64) float64 {
+	if installments <= 1 || amount <= 0 {
+		return amount
+	}
+	if interestType != "standard_interest" || rateEA <= 0 {
+		return math.Round(amount / float64(installments))
+	}
+	mRate := math.Pow(1.0+rateEA/100.0, 1.0/12.0) - 1.0
+	if mRate <= 0 {
+		return math.Round(amount / float64(installments))
+	}
+	pmt := (amount * mRate) / (1.0 - math.Pow(1.0+mRate, float64(-installments)))
+	return math.Round(pmt)
 }
 
 // syncToSupabaseDirect inserts the transaction directly into Supabase PostgreSQL (cf_movements + fi_transactions/fi_accounts)
@@ -622,7 +656,7 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 
 	txId := fmt.Sprintf("cf_tx_mb_%d_%x", now.UnixNano()/int64(time.Millisecond), now.UnixNano()%0xFFFF)
 
-	installmentsCount, cleanCardAccount := extractInstallmentsFromAccount(account)
+	installmentsCount, cleanCardAccount, cardInterestType, cardRateEA := extractInstallmentsFromAccount(account)
 	isCard := strings.Contains(strings.ToLower(account), "tarjeta") ||
 		strings.Contains(strings.ToLower(account), "card") ||
 		strings.Contains(strings.ToLower(account), "visa") ||
@@ -654,7 +688,11 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 			paymentSource["targetId"] = "cc_nu"
 		}
 		paymentSource["installments"] = installmentsCount
-		if installmentsCount > 1 {
+		paymentSource["interestType"] = cardInterestType
+		paymentSource["rateEA"] = cardRateEA
+		if installmentsCount > 1 && cardInterestType == "standard_interest" {
+			paymentSource["targetName"] = fmt.Sprintf("%s (%d cuotas %.1f%% E.A.)", cleanCardAccount, installmentsCount, cardRateEA)
+		} else if installmentsCount > 1 {
 			paymentSource["targetName"] = fmt.Sprintf("%s (%d cuotas 0%% MSI)", cleanCardAccount, installmentsCount)
 		} else {
 			paymentSource["targetName"] = cleanCardAccount
@@ -834,10 +872,7 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		if cardId == "" {
 			cardId = "cc_nu"
 		}
-		monthlyInstallment := amount
-		if installmentsCount > 1 {
-			monthlyInstallment = math.Round(amount / float64(installmentsCount))
-		}
+		monthlyInstallment := computeMobileMonthlyInstallment(amount, installmentsCount, cardInterestType, cardRateEA)
 		cpId := "cp_" + strings.TrimPrefix(txId, "cf_")
 		cpPayload := map[string]interface{}{
 			"id":                  cpId,
@@ -857,8 +892,8 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 				"totalAmount":        amount,
 				"installmentsCount":  installmentsCount,
 				"monthlyInstallment": monthlyInstallment,
-				"interestType":       "zero_interest",
-				"rateEA":             0,
+				"interestType":       cardInterestType,
+				"rateEA":             cardRateEA,
 				"startPeriod":        period,
 				"date":               dateStr,
 				"budgetItemId":       effectiveBudgetId,

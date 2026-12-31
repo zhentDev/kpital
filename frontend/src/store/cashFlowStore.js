@@ -99,6 +99,18 @@ function computeCalibratedOffset(cardId, targetUsedLimit, purchasesList = []) {
   return Number((clampedUsed - cardPurchasesTotal).toFixed(2));
 }
 
+function computeMonthlyInstallment(totalAmt, installments, interestType = "zero_interest", rateEA = 0) {
+  const principal = Number(totalAmt) || 0;
+  const n = Math.max(1, Number(installments) || 1);
+  if (principal <= 0) return 0;
+  if (n === 1 || interestType !== "standard_interest" || !Number(rateEA)) {
+    return Math.round(principal / n);
+  }
+  const monthlyRate = Math.pow(1 + Number(rateEA) / 100, 1 / 12) - 1;
+  if (monthlyRate <= 0) return Math.round(principal / n);
+  return Math.round((principal * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -n)));
+}
+
 // Helper: Filter recurring items for forward inheritance
 function getRecurringItems(items = [], targetPeriod) {
   return items
@@ -1256,15 +1268,17 @@ export const useCashFlowStore = create(
           const pairedTx = expByCleanId.get(cp.id);
           const txInst = Number(pairedTx?.paymentSource?.installments) || 1;
           const cpInst = Number(cp.installmentsCount) || 1;
-          if (pairedTx && txInst > 1 && cpInst <= 1) {
+          const txInterestType = pairedTx?.paymentSource?.interestType || cp.interestType || "zero_interest";
+          const txRateEA = txInterestType === "standard_interest" ? (Number(pairedTx?.paymentSource?.rateEA) || Number(cp.rateEA) || 24.5) : 0;
+          if (pairedTx && (txInst !== cpInst || txInterestType !== (cp.interestType || "zero_interest")) && txInst > 1) {
             const tot = Number(cp.totalAmount) || Number(cp.amount) || Number(pairedTx.amount) || 0;
             return {
               ...cp,
               installmentsCount: txInst,
-              monthlyInstallment: Math.round(tot / txInst),
+              monthlyInstallment: computeMonthlyInstallment(tot, txInst, txInterestType, txRateEA),
               startPeriod: pairedTx.period || cp.startPeriod,
-              interestType: cp.interestType || "zero_interest",
-              rateEA: cp.interestType === "standard_interest" ? (cp.rateEA ?? 24.5) : 0,
+              interestType: txInterestType,
+              rateEA: txRateEA,
             };
           }
           return cp;
@@ -1652,6 +1666,8 @@ export const useCashFlowStore = create(
             const cleanId = (tx.id || "").replace("cf_", "");
             const totalAmt = Number(tx.amount) || 0;
             const installments = Math.max(1, Number(tx.paymentSource.installments) || 1);
+            const interestType = installments > 1 ? (tx.paymentSource.interestType || "zero_interest") : "zero_interest";
+            const rateEA = interestType === "standard_interest" ? (Number(tx.paymentSource.rateEA) || 24.5) : 0;
             const purchaseObj = {
               id: `cp_${cleanId}`,
               cardId: tx.paymentSource.targetId,
@@ -1660,9 +1676,9 @@ export const useCashFlowStore = create(
               totalAmount: totalAmt,
               installmentsCount: installments,
               startPeriod: tx.period || state.activePeriod,
-              interestType: "zero_interest",
-              rateEA: 0,
-              monthlyInstallment: Math.round(totalAmt / installments),
+              interestType,
+              rateEA,
+              monthlyInstallment: computeMonthlyInstallment(totalAmt, installments, interestType, rateEA),
               date: tx.date,
               createdAt: tx.createdAt || new Date().toISOString(),
             };
@@ -1733,13 +1749,17 @@ export const useCashFlowStore = create(
             const cardId = updatedTx.paymentSource.targetId || "cc_nu";
             const totalAmt = Number(updatedTx.amount) || 0;
             const installments = Math.max(1, Number(updatedTx.paymentSource?.installments) || 1);
-            const monthlyAmt = Math.round(totalAmt / installments);
+            const interestType = installments > 1 ? (updatedTx.paymentSource?.interestType || "zero_interest") : "zero_interest";
+            const rateEA = interestType === "standard_interest" ? (Number(updatedTx.paymentSource?.rateEA) || 24.5) : 0;
+            const monthlyAmt = computeMonthlyInstallment(totalAmt, installments, interestType, rateEA);
             const exists = updatedPurchases.some((p) => p.id === `cp_${cleanId}` || p.id === updatedTx.id);
             if (exists) {
               updatedPurchases = updatedPurchases.map((p) => {
                 if (p.id === `cp_${cleanId}` || p.id === updatedTx.id) {
                   const effectiveTotal = totalAmt || p.totalAmount || p.amount || 0;
                   const effectiveInst = Number(updatedTx.paymentSource?.installments) || Number(p.installmentsCount) || 1;
+                  const effectiveIntType = effectiveInst > 1 ? (updatedTx.paymentSource?.interestType || p.interestType || "zero_interest") : "zero_interest";
+                  const effectiveRate = effectiveIntType === "standard_interest" ? (Number(updatedTx.paymentSource?.rateEA) || Number(p.rateEA) || 24.5) : 0;
                   return {
                     ...p,
                     cardId,
@@ -1748,9 +1768,9 @@ export const useCashFlowStore = create(
                     totalAmount: effectiveTotal,
                     installmentsCount: effectiveInst,
                     startPeriod: updatedTx.period || p.startPeriod || state.activePeriod,
-                    interestType: p.interestType || "zero_interest",
-                    rateEA: p.interestType === "standard_interest" ? (p.rateEA ?? 24.5) : 0,
-                    monthlyInstallment: Math.round(effectiveTotal / effectiveInst),
+                    interestType: effectiveIntType,
+                    rateEA: effectiveRate,
+                    monthlyInstallment: computeMonthlyInstallment(effectiveTotal, effectiveInst, effectiveIntType, effectiveRate),
                   };
                 }
                 return p;
@@ -1765,8 +1785,8 @@ export const useCashFlowStore = create(
                   totalAmount: totalAmt,
                   installmentsCount: installments,
                   startPeriod: updatedTx.period || state.activePeriod,
-                  interestType: "zero_interest",
-                  rateEA: 0,
+                  interestType,
+                  rateEA,
                   monthlyInstallment: monthlyAmt,
                   date: updatedTx.date,
                   createdAt: updatedTx.createdAt || new Date().toISOString(),
@@ -1809,6 +1829,16 @@ export const useCashFlowStore = create(
             paymentSource: updatedTx.paymentSource,
           });
           return;
+        }
+        // Immediate direct persistence for credit card edits so cuotas/interestType never drop on fast reload
+        if (updatedTx.paymentSource?.type === "credit_card") {
+          const cur = get();
+          directSaveCashFlow({
+            creditPurchases: cur.creditPurchases,
+            creditCards: cur.creditCards,
+            expensesLog: cur.expensesLog,
+            activePeriod: cur.activePeriod,
+          }).catch(() => {});
         }
         get().syncStateWithBackend();
         toast.success(`Movimiento "${updatedTx.description}" actualizado`, { icon: "✏️" });

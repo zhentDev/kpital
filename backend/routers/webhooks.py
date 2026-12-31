@@ -1348,14 +1348,29 @@ def register_mobile_transaction(
                     cf[target_pillar] = existing_items
                     logger.info(f"[Webhook] Auto-creado nuevo rubro '{payload.budget_item_name}' en pilar {target_pillar}")
 
-            # Parse optional installments count from mobile account label (e.g. "RappiCard Visa (MSI) (6 cuotas 0% MSI)")
-            inst_match = re.search(r"(\d+)\s*cuotas?", str(payload.account or ""), re.IGNORECASE)
+            # Parse optional installments count and interest mode from mobile account label
+            acct_str = str(payload.account or "")
+            inst_match = re.search(r"(\d+)\s*cuotas?", acct_str, re.IGNORECASE)
             parsed_installments = max(1, min(36, int(inst_match.group(1)))) if inst_match else 1
-            monthly_inst_val = round(amount_val / parsed_installments) if parsed_installments > 1 else amount_val
+            is_std_interest = parsed_installments > 1 and bool(re.search(r"con\s+inter[eé]s|e\.?a\.?", acct_str, re.IGNORECASE)) and "0%" not in acct_str
+            rate_match = re.search(r"(\d+(?:\.\d+)?)\s*%", acct_str)
+            parsed_rate_ea = (
+                float(rate_match.group(1))
+                if (is_std_interest and rate_match)
+                else (float(matched_cc.get("rateEA") or 24.5) if is_std_interest else 0.0)
+            )
+            parsed_interest_type = "standard_interest" if is_std_interest else "zero_interest"
+            if parsed_installments > 1 and is_std_interest and parsed_rate_ea > 0:
+                m_rate = ((1.0 + parsed_rate_ea / 100.0) ** (1.0 / 12.0)) - 1.0
+                monthly_inst_val = round((amount_val * m_rate) / (1.0 - ((1.0 + m_rate) ** (-parsed_installments))))
+            elif parsed_installments > 1:
+                monthly_inst_val = round(amount_val / parsed_installments)
+            else:
+                monthly_inst_val = amount_val
             card_target_label = (
-                f"{matched_cc['name']} ({parsed_installments} cuotas 0% MSI)"
-                if parsed_installments > 1
-                else matched_cc["name"]
+                f"{matched_cc['name']} ({parsed_installments} cuotas {parsed_rate_ea:g}% E.A.)"
+                if (parsed_installments > 1 and is_std_interest)
+                else (f"{matched_cc['name']} ({parsed_installments} cuotas 0% MSI)" if parsed_installments > 1 else matched_cc["name"])
             )
             cf_tx = {
                 "id": f"cf_{tx_id}",
@@ -1378,6 +1393,8 @@ def register_mobile_transaction(
                     "targetId": matched_cc["id"],
                     "targetName": card_target_label,
                     "installments": parsed_installments,
+                    "interestType": parsed_interest_type,
+                    "rateEA": parsed_rate_ea,
                 },
                 "createdAt": now_colombia.isoformat(),
             }
@@ -1392,8 +1409,8 @@ def register_mobile_transaction(
                 "amount": amount_val,
                 "totalAmount": amount_val,
                 "installmentsCount": parsed_installments,
-                "interestType": "zero_interest",
-                "rateEA": 0,
+                "interestType": parsed_interest_type,
+                "rateEA": parsed_rate_ea,
                 "startPeriod": active_period,
                 "monthlyInstallment": monthly_inst_val,
                 "date": tx_date,
@@ -1535,8 +1552,17 @@ def register_mobile_transaction(
                 _push_to_supabase_rest("cf_movements", [cf_row])
 
                 if is_cc_purchase and matched_cc:
-                    cp_inst = int((cf_tx.get("paymentSource") or {}).get("installments") or 1)
-                    cp_monthly = round(amount_val / cp_inst) if cp_inst > 1 else amount_val
+                    ps_meta = cf_tx.get("paymentSource") or {}
+                    cp_inst = int(ps_meta.get("installments") or 1)
+                    cp_int_type = ps_meta.get("interestType") or "zero_interest"
+                    cp_rate_ea = float(ps_meta.get("rateEA") or 0)
+                    if cp_inst > 1 and cp_int_type == "standard_interest" and cp_rate_ea > 0:
+                        m_rate = ((1.0 + cp_rate_ea / 100.0) ** (1.0 / 12.0)) - 1.0
+                        cp_monthly = round((amount_val * m_rate) / (1.0 - ((1.0 + m_rate) ** (-cp_inst))))
+                    elif cp_inst > 1:
+                        cp_monthly = round(amount_val / cp_inst)
+                    else:
+                        cp_monthly = amount_val
                     cp_item = {
                         "id": f"cp_{tx_id}",
                         "user_id": effective_uid,
@@ -1558,8 +1584,8 @@ def register_mobile_transaction(
                             "totalAmount": amount_val,
                             "installmentsCount": cp_inst,
                             "monthlyInstallment": cp_monthly,
-                            "interestType": "zero_interest",
-                            "rateEA": 0,
+                            "interestType": cp_int_type,
+                            "rateEA": cp_rate_ea,
                         },
                         "created_at": now_colombia.isoformat(),
                     }

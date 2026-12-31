@@ -98,6 +98,8 @@ export default function ExpenseTransactionModal({
   const [sourceType, setSourceType] = useState("payroll");
   const [selectedCardId, setSelectedCardId] = useState(creditCards[0]?.id || "");
   const [cardInstallments, setCardInstallments] = useState(1);
+  const [cardInterestType, setCardInterestType] = useState("zero_interest"); // 'zero_interest' | 'standard_interest'
+  const [cardRateEA, setCardRateEA] = useState(() => Number(creditCards[0]?.rateEA) || 24.5);
   const [selectedPocketId, setSelectedPocketId] = useState(fixedIncomeAccounts[0]?.id || "");
 
   // Auto-populate default amount and source whenever envelope changes or modal opens
@@ -219,6 +221,13 @@ export default function ExpenseTransactionModal({
             if (psType === "credit_card") {
               setSelectedCardId(editTransaction.paymentSource.targetId);
               setCardInstallments(editTransaction.paymentSource.installments || 1);
+              setCardInterestType(editTransaction.paymentSource.interestType || "zero_interest");
+              const matchedC = creditCards.find((c) => c.id === editTransaction.paymentSource.targetId);
+              setCardRateEA(
+                editTransaction.paymentSource.rateEA !== undefined && editTransaction.paymentSource.rateEA !== null && Number(editTransaction.paymentSource.rateEA) > 0
+                  ? Number(editTransaction.paymentSource.rateEA)
+                  : Number(matchedC?.rateEA) || 24.5
+              );
             } else if (psType === "fixed_pocket") {
               setSelectedPocketId(editTransaction.paymentSource.targetId);
             }
@@ -337,16 +346,42 @@ export default function ExpenseTransactionModal({
     ? userShareCalculated
     : Math.max(0, (Number(amount) || 0) - (isLoan ? Number(loanAmount) || 0 : 0));
 
+  const cardInstallmentPreview = useMemo(() => {
+    const principal = Number(amount) || 0;
+    const n = Math.max(1, Number(cardInstallments) || 1);
+    if (principal <= 0) return { monthlyInstallment: 0, totalInterest: 0 };
+    if (n === 1 || cardInterestType === "zero_interest") {
+      return { monthlyInstallment: Math.round(principal / n), totalInterest: 0 };
+    }
+    const rEA = Math.max(0, Number(cardRateEA) || 24.5);
+    const monthlyRate = Math.pow(1 + rEA / 100, 1 / 12) - 1;
+    if (monthlyRate <= 0) return { monthlyInstallment: Math.round(principal / n), totalInterest: 0 };
+    const pmt = (principal * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -n));
+    return {
+      monthlyInstallment: Math.round(pmt),
+      totalInterest: Math.max(0, Math.round(pmt * n - principal)),
+    };
+  }, [amount, cardInstallments, cardInterestType, cardRateEA]);
+
   const buildPaymentSource = () => {
     if (sourceType === "credit_card") {
       const card = creditCards.find((c) => c.id === selectedCardId) || creditCards[0];
+      const effectiveInterestType = cardInstallments > 1 ? cardInterestType : "zero_interest";
+      const effectiveRateEA = effectiveInterestType === "standard_interest" ? (Number(cardRateEA) || Number(card?.rateEA) || 24.5) : 0;
+      const suffix =
+        cardInstallments === 1
+          ? "1 cuota 0%"
+          : effectiveInterestType === "standard_interest"
+            ? `${cardInstallments} cuotas (${effectiveRateEA}% E.A.)`
+            : `${cardInstallments} cuotas 0% MSI`;
       return {
         type: "credit_card",
         targetId: card?.id,
-        targetName: card
-          ? `${card.name} (${cardInstallments} ${cardInstallments === 1 ? "cuota 0%" : "cuotas 0% MSI"})`
-          : "Tarjeta de Crédito",
+        targetName: card ? `${card.name} (${suffix})` : "Tarjeta de Crédito",
         installments: cardInstallments,
+        interestType: effectiveInterestType,
+        rateEA: effectiveRateEA,
+        monthlyInstallment: cardInstallmentPreview.monthlyInstallment,
       };
     }
     if (sourceType === "cash") {
@@ -2345,68 +2380,180 @@ export default function ExpenseTransactionModal({
 
               {/* Sub-selector for Credit Card */}
               {sourceType === "credit_card" && (
-                <div className="cashflow-form-row" style={{ marginTop: 8 }}>
-                  <div>
-                    <label style={{ fontSize: "0.72rem", color: isLight ? "#475569" : "#94a3b8" }}>
-                      Seleccionar Tarjeta:
-                    </label>
-                    <select
-                      value={selectedCardId}
-                      onChange={(e) => setSelectedCardId(e.target.value)}
-                      style={{
-                        width: "100%",
-                        background: isLight ? "#ffffff" : "rgba(0,0,0,0.5)",
-                        border: isLight
-                          ? "1px solid rgba(0,0,0,0.15)"
-                          : "1px solid rgba(255,255,255,0.1)",
-                        borderRadius: "6px",
-                        padding: "6px 8px",
-                        color: isLight ? "#0f172a" : "#fff",
-                        fontSize: "0.78rem",
-                      }}
-                    >
-                      {creditCards.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} (Cupo: {formatMoney(c.totalLimit, currency)})
-                        </option>
-                      ))}
-                    </select>
+                <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="cashflow-form-row">
+                    <div>
+                      <label style={{ fontSize: "0.72rem", color: isLight ? "#475569" : "#94a3b8" }}>
+                        Seleccionar Tarjeta:
+                      </label>
+                      <select
+                        value={selectedCardId}
+                        onChange={(e) => {
+                          setSelectedCardId(e.target.value);
+                          const c = creditCards.find((x) => x.id === e.target.value);
+                          if (c?.rateEA) setCardRateEA(Number(c.rateEA));
+                        }}
+                        style={{
+                          width: "100%",
+                          background: isLight ? "#ffffff" : "rgba(0,0,0,0.5)",
+                          border: isLight
+                            ? "1px solid rgba(0,0,0,0.15)"
+                            : "1px solid rgba(255,255,255,0.1)",
+                          borderRadius: "6px",
+                          padding: "6px 8px",
+                          color: isLight ? "#0f172a" : "#fff",
+                          fontSize: "0.78rem",
+                        }}
+                      >
+                        {creditCards.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} (Cupo: {formatMoney(c.totalLimit, currency)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: "0.72rem", color: isLight ? "#475569" : "#94a3b8" }}>
+                        Número de Cuotas (Meses):
+                      </label>
+                      <select
+                        value={cardInstallments}
+                        onChange={(e) => setCardInstallments(Number(e.target.value))}
+                        style={{
+                          width: "100%",
+                          background: isLight ? "#ffffff" : "rgba(0,0,0,0.5)",
+                          border: isLight
+                            ? "1px solid rgba(0,0,0,0.15)"
+                            : "1px solid rgba(255,255,255,0.1)",
+                          borderRadius: "6px",
+                          padding: "6px 8px",
+                          color: isLight ? "#0f172a" : "#fff",
+                          fontSize: "0.78rem",
+                        }}
+                      >
+                        <option value={1}>1 Cuota (Sin Interés)</option>
+                        <option value={2}>2 Cuotas</option>
+                        <option value={3}>3 Cuotas</option>
+                        <option value={4}>4 Cuotas</option>
+                        <option value={5}>5 Cuotas</option>
+                        <option value={6}>6 Cuotas</option>
+                        <option value={7}>7 Cuotas</option>
+                        <option value={8}>8 Cuotas</option>
+                        <option value={9}>9 Cuotas</option>
+                        <option value={10}>10 Cuotas</option>
+                        <option value={12}>12 Cuotas</option>
+                        <option value={15}>15 Cuotas</option>
+                        <option value={18}>18 Cuotas</option>
+                        <option value={24}>24 Cuotas</option>
+                        <option value={36}>36 Cuotas</option>
+                      </select>
+                    </div>
                   </div>
 
-                  <div>
-                    <label style={{ fontSize: "0.72rem", color: isLight ? "#475569" : "#94a3b8" }}>
-                      Cuotas (Sin Interés / MSI):
-                    </label>
-                    <select
-                      value={cardInstallments}
-                      onChange={(e) => setCardInstallments(Number(e.target.value))}
+                  {cardInstallments > 1 && (
+                    <div
                       style={{
-                        width: "100%",
-                        background: isLight ? "#ffffff" : "rgba(0,0,0,0.5)",
-                        border: isLight
-                          ? "1px solid rgba(0,0,0,0.15)"
-                          : "1px solid rgba(255,255,255,0.1)",
-                        borderRadius: "6px",
-                        padding: "6px 8px",
-                        color: isLight ? "#0f172a" : "#fff",
-                        fontSize: "0.78rem",
+                        padding: "9px 12px",
+                        borderRadius: "10px",
+                        background: isLight ? "#f8fafc" : "rgba(15, 23, 42, 0.7)",
+                        border: isLight ? "1px solid rgba(0,0,0,0.1)" : "1px solid rgba(255,255,255,0.1)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
                       }}
                     >
-                      <option value={1}>1 Cuota (0% Sin Interés)</option>
-                      <option value={2}>2 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={3}>3 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={4}>4 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={5}>5 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={6}>6 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={8}>8 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={9}>9 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={10}>10 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={12}>12 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={18}>18 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={24}>24 Cuotas Sin Interés (0% MSI)</option>
-                      <option value={36}>36 Cuotas Sin Interés (0% MSI)</option>
-                    </select>
-                  </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => setCardInterestType("zero_interest")}
+                          style={{
+                            flex: 1,
+                            padding: "6px 10px",
+                            borderRadius: "8px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            border: cardInterestType === "zero_interest"
+                              ? "1.5px solid #0284c7"
+                              : isLight ? "1px solid rgba(0,0,0,0.12)" : "1px solid rgba(255,255,255,0.12)",
+                            background: cardInterestType === "zero_interest"
+                              ? (isLight ? "rgba(2, 132, 199, 0.12)" : "rgba(56, 189, 248, 0.2)")
+                              : "transparent",
+                            color: cardInterestType === "zero_interest"
+                              ? (isLight ? "#0369a1" : "#38bdf8")
+                              : (isLight ? "#475569" : "#94a3b8"),
+                          }}
+                        >
+                          ⚡ 0% Sin Interés (MSI)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCardInterestType("standard_interest")}
+                          style={{
+                            flex: 1,
+                            padding: "6px 10px",
+                            borderRadius: "8px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            border: cardInterestType === "standard_interest"
+                              ? "1.5px solid #f43f5e"
+                              : isLight ? "1px solid rgba(0,0,0,0.12)" : "1px solid rgba(255,255,255,0.12)",
+                            background: cardInterestType === "standard_interest"
+                              ? (isLight ? "rgba(244, 63, 94, 0.12)" : "rgba(244, 63, 94, 0.2)")
+                              : "transparent",
+                            color: cardInterestType === "standard_interest"
+                              ? (isLight ? "#be123c" : "#fda4af")
+                              : (isLight ? "#475569" : "#94a3b8"),
+                          }}
+                        >
+                          📈 Con Interés Corriente ({cardRateEA}% E.A.)
+                        </button>
+                      </div>
+
+                      {cardInterestType === "standard_interest" && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.74rem", color: isLight ? "#475569" : "#cbd5e1" }}>
+                          <span>Tasa E.A. (%):</span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="60"
+                            value={cardRateEA}
+                            onChange={(e) => setCardRateEA(Number(e.target.value))}
+                            style={{
+                              width: "74px",
+                              padding: "4px 8px",
+                              borderRadius: "6px",
+                              border: isLight ? "1px solid rgba(0,0,0,0.18)" : "1px solid rgba(255,255,255,0.16)",
+                              background: isLight ? "#ffffff" : "rgba(0,0,0,0.4)",
+                              color: isLight ? "#0f172a" : "#ffffff",
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {Number(amount) > 0 && (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem", paddingTop: 4, borderTop: isLight ? "1px solid rgba(0,0,0,0.06)" : "1px solid rgba(255,255,255,0.08)" }}>
+                          <span style={{ color: isLight ? "#334155" : "#cbd5e1" }}>
+                            Cuota mensual estimada: <strong style={{ color: isLight ? "#0369a1" : "#38bdf8", fontFamily: "JetBrains Mono, monospace" }}>{formatMoney(cardInstallmentPreview.monthlyInstallment, currency)} / mes</strong> ({cardInstallments} cuotas)
+                          </span>
+                          {cardInstallmentPreview.totalInterest > 0 ? (
+                            <span style={{ color: "#f43f5e", fontWeight: 700, fontSize: "0.72rem" }}>
+                              +{formatMoney(cardInstallmentPreview.totalInterest, currency)} interés
+                            </span>
+                          ) : (
+                            <span style={{ color: "#10b981", fontWeight: 700, fontSize: "0.72rem" }}>
+                              $0 interés
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

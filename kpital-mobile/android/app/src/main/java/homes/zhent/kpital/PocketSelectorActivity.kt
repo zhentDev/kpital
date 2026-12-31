@@ -344,6 +344,16 @@ class PocketSelectorActivity : Activity() {
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
         val isCreditCardPurchase = !isCreditIncoming && PocketOverlayManager.isCreditCardAccount(selectedAccount)
         var selectedInstallments = 1
+        var selectedWithInterest = false
+        val defaultCardRateEA = if (selectedAccount.contains("rappi", ignoreCase = true)) 24.0 else 24.5
+
+        fun computeMonthlyInst(total: Double, n: Int, withInt: Boolean): Long {
+            if (n <= 1 || total <= 0.0) return Math.round(total)
+            if (!withInt) return Math.round(total / n)
+            val mRate = Math.pow(1.0 + defaultCardRateEA / 100.0, 1.0 / 12.0) - 1.0
+            if (mRate <= 0.0) return Math.round(total / n)
+            return Math.round((total * mRate) / (1.0 - Math.pow(1.0 + mRate, -n.toDouble())))
+        }
 
         val titleView = TextView(this).apply {
             text = if (isCreditIncoming) "📥 ¿De qué es este dinero recibido?" else "🎯 ¿A qué rubro pertenece?"
@@ -377,9 +387,10 @@ class PocketSelectorActivity : Activity() {
             summaryBadge.text = when {
                 isCreditIncoming -> "📥 $selectedAccount • +$$formatted COP"
                 isCreditCardPurchase && selectedInstallments > 1 -> {
-                    val monthly = Math.round(finalAmount / selectedInstallments)
+                    val monthly = computeMonthlyInst(finalAmount, selectedInstallments, selectedWithInterest)
                     val monthlyFmt = String.format(Locale.US, "%,.0f", monthly.toDouble()).replace(",", ".")
-                    "💳 $selectedAccount • $$formatted (${selectedInstallments}x $$monthlyFmt/mes 0%)"
+                    val tag = if (selectedWithInterest) "${defaultCardRateEA}% E.A." else "0% MSI"
+                    "💳 $selectedAccount • $$formatted (${selectedInstallments}x $$monthlyFmt/mes $tag)"
                 }
                 isCreditCardPurchase -> "💳 $selectedAccount • $$formatted COP (1 cuota 0%)"
                 else -> "💳 $selectedAccount • $$formatted COP"
@@ -388,10 +399,10 @@ class PocketSelectorActivity : Activity() {
         refreshActivitySummaryBadge()
         container.addView(summaryBadge)
 
-        // Selector rápido de cuotas 0% MSI para compras con tarjeta de crédito
+        // Selector rápido de cuotas (0% MSI o con interés) para compras con tarjeta de crédito
         if (isCreditCardPurchase) {
             val instHeader = TextView(this).apply {
-                text = "⚡ ¿A cuántas cuotas sin interés (0% MSI)?"
+                text = "⚡ ¿A cuántas cuotas (Meses)?"
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#38bdf8"))
@@ -404,13 +415,83 @@ class PocketSelectorActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, 0, 12) }
+                ).apply { setMargins(0, 0, 0, 8) }
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            val chipOptions = listOf(1, 2, 3, 4, 6, 9, 12, 18, 24)
+            val chipOptions = listOf(1, 2, 3, 4, 5, 6, 9, 12, 18, 24, 36)
             val chipButtons = mutableListOf<Pair<Int, Button>>()
+
+            val interestRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, 0, 12) }
+                visibility = View.GONE
+            }
+            val btnZeroInt = Button(this).apply {
+                text = "⚡ 0% Sin Interés (MSI)"
+                textSize = 11f
+                isAllCaps = false
+                setTypeface(null, Typeface.BOLD)
+                setPadding(14, 10, 14, 10)
+                minimumHeight = 0
+                minHeight = 0
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(0, 0, 6, 0)
+                }
+            }
+            val btnWithInt = Button(this).apply {
+                text = "📈 Con Interés (${defaultCardRateEA}% E.A.)"
+                textSize = 11f
+                isAllCaps = false
+                setTypeface(null, Typeface.BOLD)
+                setPadding(14, 10, 14, 10)
+                minimumHeight = 0
+                minHeight = 0
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            fun styleInterestToggle() {
+                interestRow.visibility = if (selectedInstallments > 1) View.VISIBLE else View.GONE
+                btnZeroInt.setTextColor(if (!selectedWithInterest) Color.parseColor("#082f49") else Color.parseColor("#94a3b8"))
+                btnZeroInt.background = GradientDrawable().apply {
+                    cornerRadius = 10f
+                    if (!selectedWithInterest) {
+                        setColor(Color.parseColor("#38bdf8"))
+                        setStroke(1, Color.parseColor("#7dd3fc"))
+                    } else {
+                        setColor(Color.parseColor("#0f172a"))
+                        setStroke(1, Color.parseColor("#334155"))
+                    }
+                }
+                btnWithInt.setTextColor(if (selectedWithInterest) Color.WHITE else Color.parseColor("#94a3b8"))
+                btnWithInt.background = GradientDrawable().apply {
+                    cornerRadius = 10f
+                    if (selectedWithInterest) {
+                        setColor(Color.parseColor("#be123c"))
+                        setStroke(1, Color.parseColor("#fb7185"))
+                    } else {
+                        setColor(Color.parseColor("#0f172a"))
+                        setStroke(1, Color.parseColor("#334155"))
+                    }
+                }
+            }
+
+            btnZeroInt.setOnClickListener {
+                selectedWithInterest = false
+                styleInterestToggle()
+                refreshActivitySummaryBadge()
+            }
+            btnWithInt.setOnClickListener {
+                selectedWithInterest = true
+                styleInterestToggle()
+                refreshActivitySummaryBadge()
+            }
+            interestRow.addView(btnZeroInt)
+            interestRow.addView(btnWithInt)
 
             fun styleChips() {
                 for ((count, b) in chipButtons) {
@@ -431,11 +512,11 @@ class PocketSelectorActivity : Activity() {
 
             for (count in chipOptions) {
                 val b = Button(this).apply {
-                    text = if (count == 1) "1 cuota" else "$count MSI"
+                    text = if (count == 1) "1 cuota" else "$count m"
                     textSize = 12f
                     isAllCaps = false
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(20, 10, 20, 10)
+                    setPadding(18, 10, 18, 10)
                     minimumWidth = 0
                     minWidth = 0
                     minimumHeight = 0
@@ -446,7 +527,9 @@ class PocketSelectorActivity : Activity() {
                     ).apply { setMargins(0, 0, 8, 0) }
                     setOnClickListener {
                         selectedInstallments = count
+                        if (count == 1) selectedWithInterest = false
                         styleChips()
+                        styleInterestToggle()
                         refreshActivitySummaryBadge()
                     }
                 }
@@ -454,8 +537,10 @@ class PocketSelectorActivity : Activity() {
                 row.addView(b)
             }
             styleChips()
+            styleInterestToggle()
             hScroll.addView(row)
             container.addView(hScroll)
+            container.addView(interestRow)
         }
 
         // Botón Volver a Selección de Cuentas
@@ -595,7 +680,11 @@ class PocketSelectorActivity : Activity() {
                 loadingRubros.visibility = View.GONE
                 val submitHelper: (String, String, String) -> Unit = { rId, rName, rPillar ->
                     val effectiveAccount = if (isCreditCardPurchase && selectedInstallments > 1) {
-                        "$selectedAccount ($selectedInstallments cuotas 0% MSI)"
+                        if (selectedWithInterest) {
+                            "$selectedAccount ($selectedInstallments cuotas con interés ${defaultCardRateEA}% E.A.)"
+                        } else {
+                            "$selectedAccount ($selectedInstallments cuotas 0% MSI)"
+                        }
                     } else {
                         selectedAccount
                     }
