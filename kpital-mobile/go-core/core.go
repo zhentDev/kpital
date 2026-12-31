@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -591,6 +592,25 @@ func resolvePayrollPeriod(txTime time.Time, payDay int) string {
 	return txTime.Format("2006-01")
 }
 
+var mobileInstallmentsRegex = regexp.MustCompile(`(?i)(\d+)\s*cuotas?`)
+
+func extractInstallmentsFromAccount(account string) (int, string) {
+	installments := 1
+	if m := mobileInstallmentsRegex.FindStringSubmatch(account); len(m) > 1 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n >= 1 {
+			if n > 36 {
+				n = 36
+			}
+			installments = n
+		}
+	}
+	cleanName := strings.TrimSpace(regexp.MustCompile(`(?i)\s*\(\s*\d+\s*cuotas?[^)]*\)`).ReplaceAllString(account, ""))
+	if cleanName == "" {
+		cleanName = strings.TrimSpace(account)
+	}
+	return installments, cleanName
+}
+
 // syncToSupabaseDirect inserts the transaction directly into Supabase PostgreSQL (cf_movements + fi_transactions/fi_accounts)
 // as a resilient fallback when the backend webhook is unavailable or times out.
 func syncToSupabaseDirect(bank, account, description, txType string, amount float64, rawText, budgetItemId, budgetItemName, budgetItemType string, timestampMs int64) error {
@@ -602,6 +622,7 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 
 	txId := fmt.Sprintf("cf_tx_mb_%d_%x", now.UnixNano()/int64(time.Millisecond), now.UnixNano()%0xFFFF)
 
+	installmentsCount, cleanCardAccount := extractInstallmentsFromAccount(account)
 	isCard := strings.Contains(strings.ToLower(account), "tarjeta") ||
 		strings.Contains(strings.ToLower(account), "card") ||
 		strings.Contains(strings.ToLower(account), "visa") ||
@@ -631,6 +652,12 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 			paymentSource["targetId"] = "cc_rappi"
 		} else {
 			paymentSource["targetId"] = "cc_nu"
+		}
+		paymentSource["installments"] = installmentsCount
+		if installmentsCount > 1 {
+			paymentSource["targetName"] = fmt.Sprintf("%s (%d cuotas 0%% MSI)", cleanCardAccount, installmentsCount)
+		} else {
+			paymentSource["targetName"] = cleanCardAccount
 		}
 	} else if sourceType == "payroll" {
 		paymentSource["targetId"] = "acc_nu_debito"
@@ -807,6 +834,10 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 		if cardId == "" {
 			cardId = "cc_nu"
 		}
+		monthlyInstallment := amount
+		if installmentsCount > 1 {
+			monthlyInstallment = math.Round(amount / float64(installmentsCount))
+		}
 		cpId := "cp_" + strings.TrimPrefix(txId, "cf_")
 		cpPayload := map[string]interface{}{
 			"id":                  cpId,
@@ -814,8 +845,8 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 			"card_id":             cardId,
 			"description":         description,
 			"total_amount":        amount,
-			"installments_count":  1,
-			"monthly_installment": amount,
+			"installments_count":  installmentsCount,
+			"monthly_installment": monthlyInstallment,
 			"start_period":        period,
 			"date":                dateStr,
 			"extra_json": map[string]interface{}{
@@ -824,8 +855,10 @@ func syncToSupabaseDirect(bank, account, description, txType string, amount floa
 				"description":        description,
 				"amount":             amount,
 				"totalAmount":        amount,
-				"installmentsCount":  1,
-				"monthlyInstallment": amount,
+				"installmentsCount":  installmentsCount,
+				"monthlyInstallment": monthlyInstallment,
+				"interestType":       "zero_interest",
+				"rateEA":             0,
 				"startPeriod":        period,
 				"date":               dateStr,
 				"budgetItemId":       effectiveBudgetId,

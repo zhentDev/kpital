@@ -342,6 +342,9 @@ class PocketSelectorActivity : Activity() {
 
         // 1. Cabecera Paso 2
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
+        val isCreditCardPurchase = !isCreditIncoming && PocketOverlayManager.isCreditCardAccount(selectedAccount)
+        var selectedInstallments = 1
+
         val titleView = TextView(this).apply {
             text = if (isCreditIncoming) "📥 ¿De qué es este dinero recibido?" else "🎯 ¿A qué rubro pertenece?"
             textSize = 20f
@@ -352,8 +355,6 @@ class PocketSelectorActivity : Activity() {
 
         // Badge de resumen de cuenta y monto
         val summaryBadge = TextView(this).apply {
-            val formatted = String.format(Locale.US, "%,.0f", finalAmount)
-            text = if (isCreditIncoming) "📥 $selectedAccount • +$$formatted COP" else "💳 $selectedAccount • $$formatted COP"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#38bdf8"))
@@ -371,7 +372,91 @@ class PocketSelectorActivity : Activity() {
             }
             layoutParams = p
         }
+        fun refreshActivitySummaryBadge() {
+            val formatted = String.format(Locale.US, "%,.0f", finalAmount).replace(",", ".")
+            summaryBadge.text = when {
+                isCreditIncoming -> "📥 $selectedAccount • +$$formatted COP"
+                isCreditCardPurchase && selectedInstallments > 1 -> {
+                    val monthly = Math.round(finalAmount / selectedInstallments)
+                    val monthlyFmt = String.format(Locale.US, "%,.0f", monthly.toDouble()).replace(",", ".")
+                    "💳 $selectedAccount • $$formatted (${selectedInstallments}x $$monthlyFmt/mes 0%)"
+                }
+                isCreditCardPurchase -> "💳 $selectedAccount • $$formatted COP (1 cuota 0%)"
+                else -> "💳 $selectedAccount • $$formatted COP"
+            }
+        }
+        refreshActivitySummaryBadge()
         container.addView(summaryBadge)
+
+        // Selector rápido de cuotas 0% MSI para compras con tarjeta de crédito
+        if (isCreditCardPurchase) {
+            val instHeader = TextView(this).apply {
+                text = "⚡ ¿A cuántas cuotas sin interés (0% MSI)?"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#38bdf8"))
+                setPadding(0, 8, 0, 6)
+            }
+            container.addView(instHeader)
+
+            val hScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, 0, 12) }
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val chipOptions = listOf(1, 2, 3, 4, 6, 9, 12, 18, 24)
+            val chipButtons = mutableListOf<Pair<Int, Button>>()
+
+            fun styleChips() {
+                for ((count, b) in chipButtons) {
+                    val active = (count == selectedInstallments)
+                    b.setTextColor(if (active) Color.parseColor("#082f49") else Color.parseColor("#cbd5e1"))
+                    b.background = GradientDrawable().apply {
+                        cornerRadius = 12f
+                        if (active) {
+                            setColor(Color.parseColor("#38bdf8"))
+                            setStroke(2, Color.parseColor("#7dd3fc"))
+                        } else {
+                            setColor(Color.parseColor("#0f172a"))
+                            setStroke(1, Color.parseColor("#334155"))
+                        }
+                    }
+                }
+            }
+
+            for (count in chipOptions) {
+                val b = Button(this).apply {
+                    text = if (count == 1) "1 cuota" else "$count MSI"
+                    textSize = 12f
+                    isAllCaps = false
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(20, 10, 20, 10)
+                    minimumWidth = 0
+                    minWidth = 0
+                    minimumHeight = 0
+                    minHeight = 0
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(0, 0, 8, 0) }
+                    setOnClickListener {
+                        selectedInstallments = count
+                        styleChips()
+                        refreshActivitySummaryBadge()
+                    }
+                }
+                chipButtons.add(Pair(count, b))
+                row.addView(b)
+            }
+            styleChips()
+            hScroll.addView(row)
+            container.addView(hScroll)
+        }
 
         // Botón Volver a Selección de Cuentas
         val backBtn = Button(this).apply {
@@ -509,9 +594,14 @@ class PocketSelectorActivity : Activity() {
             runOnUiThread {
                 loadingRubros.visibility = View.GONE
                 val submitHelper: (String, String, String) -> Unit = { rId, rName, rPillar ->
+                    val effectiveAccount = if (isCreditCardPurchase && selectedInstallments > 1) {
+                        "$selectedAccount ($selectedInstallments cuotas 0% MSI)"
+                    } else {
+                        selectedAccount
+                    }
                     submitFinalTransaction(
                         bank = bank,
-                        account = selectedAccount,
+                        account = effectiveAccount,
                         desc = desc,
                         txType = txType,
                         finalAmount = finalAmount,

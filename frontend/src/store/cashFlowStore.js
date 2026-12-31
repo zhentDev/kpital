@@ -1243,13 +1243,40 @@ export const useCashFlowStore = create(
         });
         sanitizedExpensesLog = sortMovementsByDateTimeDesc(sanitizedExpensesLog);
 
+        // Reconcile any multi-installment metadata set on cf_movements onto its paired creditPurchase
+        const expByCleanId = new Map();
+        sanitizedExpensesLog.forEach((tx) => {
+          if (tx?.id && tx.paymentSource?.type === "credit_card") {
+            const clean = String(tx.id).replace(/^cf_/, "");
+            expByCleanId.set(`cp_${clean}`, tx);
+            expByCleanId.set(tx.id, tx);
+          }
+        });
+        const reconciledCreditPurchases = sanitizedCreditPurchases.map((cp) => {
+          const pairedTx = expByCleanId.get(cp.id);
+          const txInst = Number(pairedTx?.paymentSource?.installments) || 1;
+          const cpInst = Number(cp.installmentsCount) || 1;
+          if (pairedTx && txInst > 1 && cpInst <= 1) {
+            const tot = Number(cp.totalAmount) || Number(cp.amount) || Number(pairedTx.amount) || 0;
+            return {
+              ...cp,
+              installmentsCount: txInst,
+              monthlyInstallment: Math.round(tot / txInst),
+              startPeriod: pairedTx.period || cp.startPeriod,
+              interestType: cp.interestType || "zero_interest",
+              rateEA: cp.interestType === "standard_interest" ? (cp.rateEA ?? 24.5) : 0,
+            };
+          }
+          return cp;
+        });
+
         // Sync credit cards usedLimit with calibrated active purchases
         const syncedCreditCards = (mergedCreditCards || []).map((card) => {
           const calibrationOffset = getCardCalibrationOffset(card);
           return {
             ...card,
             calibrationOffset,
-            usedLimit: computeCardUsedLimit({ ...card, calibrationOffset }, sanitizedCreditPurchases),
+            usedLimit: computeCardUsedLimit({ ...card, calibrationOffset }, reconciledCreditPurchases),
           };
         });
 
@@ -1391,7 +1418,7 @@ export const useCashFlowStore = create(
             activeFromDate: "2026-10-23",
           },
           creditCards: syncedCreditCards,
-          creditPurchases: sanitizedCreditPurchases,
+          creditPurchases: reconciledCreditPurchases,
           creditCardPayments: normalizedCardPayments,
           deletedCreditCardPaymentIds: combinedDeletedPaymentIds,
           deletedCreditPurchaseIds: combinedDeletedPurchaseIds,

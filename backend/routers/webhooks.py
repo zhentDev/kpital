@@ -1348,6 +1348,15 @@ def register_mobile_transaction(
                     cf[target_pillar] = existing_items
                     logger.info(f"[Webhook] Auto-creado nuevo rubro '{payload.budget_item_name}' en pilar {target_pillar}")
 
+            # Parse optional installments count from mobile account label (e.g. "RappiCard Visa (MSI) (6 cuotas 0% MSI)")
+            inst_match = re.search(r"(\d+)\s*cuotas?", str(payload.account or ""), re.IGNORECASE)
+            parsed_installments = max(1, min(36, int(inst_match.group(1)))) if inst_match else 1
+            monthly_inst_val = round(amount_val / parsed_installments) if parsed_installments > 1 else amount_val
+            card_target_label = (
+                f"{matched_cc['name']} ({parsed_installments} cuotas 0% MSI)"
+                if parsed_installments > 1
+                else matched_cc["name"]
+            )
             cf_tx = {
                 "id": f"cf_{tx_id}",
                 "period": active_period,
@@ -1367,7 +1376,8 @@ def register_mobile_transaction(
                 "paymentSource": {
                     "type": "credit_card",
                     "targetId": matched_cc["id"],
-                    "targetName": matched_cc["name"],
+                    "targetName": card_target_label,
+                    "installments": parsed_installments,
                 },
                 "createdAt": now_colombia.isoformat(),
             }
@@ -1380,9 +1390,12 @@ def register_mobile_transaction(
                 "cardId": matched_cc["id"],
                 "description": clean_desc,
                 "amount": amount_val,
-                "installmentsCount": 1,
+                "totalAmount": amount_val,
+                "installmentsCount": parsed_installments,
+                "interestType": "zero_interest",
+                "rateEA": 0,
                 "startPeriod": active_period,
-                "monthlyInstallment": amount_val,
+                "monthlyInstallment": monthly_inst_val,
                 "date": tx_date,
                 "createdAt": now_colombia.isoformat(),
             })
@@ -1522,14 +1535,16 @@ def register_mobile_transaction(
                 _push_to_supabase_rest("cf_movements", [cf_row])
 
                 if is_cc_purchase and matched_cc:
+                    cp_inst = int((cf_tx.get("paymentSource") or {}).get("installments") or 1)
+                    cp_monthly = round(amount_val / cp_inst) if cp_inst > 1 else amount_val
                     cp_item = {
                         "id": f"cp_{tx_id}",
                         "user_id": effective_uid,
                         "card_id": matched_cc["id"],
                         "description": clean_desc,
                         "total_amount": amount_val,
-                        "installments_count": 1,
-                        "monthly_installment": amount_val,
+                        "installments_count": cp_inst,
+                        "monthly_installment": cp_monthly,
                         "start_period": active_period,
                         "date": tx_date,
                         "extra_json": {
@@ -1541,8 +1556,10 @@ def register_mobile_transaction(
                             "description": clean_desc,
                             "startPeriod": active_period,
                             "totalAmount": amount_val,
-                            "installmentsCount": 1,
-                            "monthlyInstallment": amount_val,
+                            "installmentsCount": cp_inst,
+                            "monthlyInstallment": cp_monthly,
+                            "interestType": "zero_interest",
+                            "rateEA": 0,
                         },
                         "created_at": now_colombia.isoformat(),
                     }

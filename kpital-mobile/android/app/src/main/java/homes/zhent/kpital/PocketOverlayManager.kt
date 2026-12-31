@@ -451,6 +451,15 @@ object PocketOverlayManager {
     // PASO 2: ASIGNACIÓN DE RUBRO EN OVERLAY FLOTANTE (SIN SCROLLVIEWS ANIDADOS)
     // ─────────────────────────────────────────────────────────────────────────────
 
+    fun isCreditCardAccount(account: String): Boolean {
+        val lower = account.lowercase(Locale.ROOT)
+        return lower.contains("tarjeta") ||
+            lower.contains("card") ||
+            lower.contains("visa") ||
+            lower.contains("mastercard") ||
+            lower.contains("rappicard")
+    }
+
     private fun showOverlayRubroStep(
         appContext: Context,
         titleView: TextView,
@@ -474,11 +483,27 @@ object PocketOverlayManager {
 
         // Actualizar cabecera fija
         val isCreditIncoming = txType.equals("credit", ignoreCase = true)
+        val isCreditCardPurchase = !isCreditIncoming && isCreditCardAccount(selectedAccount)
+        var selectedInstallments = 1
+
+        fun refreshSummaryBadge() {
+            val formatted = String.format(Locale.US, "%,.0f", finalAmount).replace(",", ".")
+            summaryBadge.text = when {
+                isCreditIncoming -> "📥 $selectedAccount • +$$formatted COP"
+                isCreditCardPurchase && selectedInstallments > 1 -> {
+                    val monthly = Math.round(finalAmount / selectedInstallments)
+                    val monthlyFmt = String.format(Locale.US, "%,.0f", monthly.toDouble()).replace(",", ".")
+                    "💳 $selectedAccount • $$formatted (${selectedInstallments}x $$monthlyFmt/mes 0%)"
+                }
+                isCreditCardPurchase -> "💳 $selectedAccount • $$formatted COP (1 cuota 0%)"
+                else -> "💳 $selectedAccount • $$formatted COP"
+            }
+        }
+
         titleView.text = if (isCreditIncoming) "📥 ¿De qué es este dinero recibido?" else "🎯 ¿A qué rubro pertenece?"
         amountPrompt.visibility = View.GONE
         amountInput.visibility = View.GONE
-        val formatted = String.format(Locale.US, "%,.0f", finalAmount)
-        summaryBadge.text = if (isCreditIncoming) "📥 $selectedAccount • +$$formatted COP" else "💳 $selectedAccount • $$formatted COP"
+        refreshSummaryBadge()
         summaryBadge.visibility = View.VISIBLE
         subTitleView.text = if (isCreditIncoming) "Clasifica esta entrada de dinero (no se mezcla con gastos):" else "Selecciona el rubro presupuestario de Kpital:"
 
@@ -587,10 +612,15 @@ object PocketOverlayManager {
             mainHandler.post {
                 loadingRubros.visibility = View.GONE
                 val submitHelper: (String, String, String) -> Unit = { rId, rName, rPillar ->
+                    val effectiveAccount = if (isCreditCardPurchase && selectedInstallments > 1) {
+                        "$selectedAccount ($selectedInstallments cuotas 0% MSI)"
+                    } else {
+                        selectedAccount
+                    }
                     submitFinalOverlayTransaction(
                         appContext = appContext,
                         bank = bank,
-                        account = selectedAccount,
+                        account = effectiveAccount,
                         desc = desc,
                         txType = txType,
                         finalAmount = finalAmount,
@@ -603,6 +633,68 @@ object PocketOverlayManager {
                     )
                 }
 
+                fun addInstallmentsPicker(targetLayout: LinearLayout) {
+                    if (!isCreditCardPurchase) return
+                    addOverlayPillarTag(appContext, targetLayout, "⚡ ¿A cuántas cuotas sin interés (0% MSI)?", "#38bdf8", "#082f49")
+                    val hScroll = HorizontalScrollView(appContext).apply {
+                        isHorizontalScrollBarEnabled = false
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { setMargins(0, 2, 0, 10) }
+                    }
+                    val row = LinearLayout(appContext).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                    }
+                    val chipOptions = listOf(1, 2, 3, 4, 6, 9, 12, 18, 24)
+                    val chipButtons = mutableListOf<Pair<Int, Button>>()
+
+                    fun styleChips() {
+                        for ((count, b) in chipButtons) {
+                            val active = (count == selectedInstallments)
+                            b.setTextColor(if (active) Color.parseColor("#082f49") else Color.parseColor("#cbd5e1"))
+                            b.background = GradientDrawable().apply {
+                                cornerRadius = 12f
+                                if (active) {
+                                    setColor(Color.parseColor("#38bdf8"))
+                                    setStroke(2, Color.parseColor("#7dd3fc"))
+                                } else {
+                                    setColor(Color.parseColor("#0f172a"))
+                                    setStroke(1, Color.parseColor("#334155"))
+                                }
+                            }
+                        }
+                    }
+
+                    for (count in chipOptions) {
+                        val b = Button(appContext).apply {
+                            text = if (count == 1) "1 cuota" else "$count MSI"
+                            textSize = 11f
+                            isAllCaps = false
+                            setTypeface(null, Typeface.BOLD)
+                            setPadding(18, 8, 18, 8)
+                            minimumWidth = 0
+                            minWidth = 0
+                            minimumHeight = 0
+                            minHeight = 0
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { setMargins(0, 0, 8, 0) }
+                            setOnClickListener {
+                                selectedInstallments = count
+                                styleChips()
+                                refreshSummaryBadge()
+                            }
+                        }
+                        chipButtons.add(Pair(count, b))
+                        row.addView(b)
+                    }
+                    styleChips()
+                    hScroll.addView(row)
+                    targetLayout.addView(hScroll)
+                }
+
                 fun renderMainRubros() {
                     subTitleView.text = if (isCreditIncoming) {
                         "Clasifica esta entrada de dinero (no se mezcla con gastos):"
@@ -611,6 +703,7 @@ object PocketOverlayManager {
                     }
                     backBtn.setOnClickListener { onBackRequested() }
                     bodyContentLayout.removeAllViews()
+                    addInstallmentsPicker(bodyContentLayout)
                     renderOverlayRubroButtons(
                         appContext = appContext,
                         layout = bodyContentLayout,
